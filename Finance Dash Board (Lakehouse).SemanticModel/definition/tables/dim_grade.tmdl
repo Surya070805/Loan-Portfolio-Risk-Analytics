@@ -1,0 +1,37 @@
+table dim_grade
+	lineageTag: 6f54eedc-1676-4b63-8e5d-bc5ec4c0ebad
+
+	column grade
+		dataType: string
+		lineageTag: 3da1202f-c35a-494a-bb3e-dd9e9eaac32b
+		summarizeBy: none
+		sourceColumn: grade
+		sortByColumn: grade_rank
+
+		annotation SummarizationSetBy = Automatic
+
+	column grade_rank
+		dataType: int64
+		formatString: 0
+		lineageTag: e491bb1c-518d-4e81-bc80-f7e6d705e4ac
+		summarizeBy: none
+		sourceColumn: grade_rank
+
+		annotation SummarizationSetBy = Automatic
+
+	partition dim_grade = m
+		mode: import
+		source =
+				let
+				    Source = Sql.Database("4vbxggmue67uha7osa6guc27tu-x53k4gbhlmzevhnlpfj4qtq5ty.datawarehouse.fabric.microsoft.com", "lh_lending_club"),
+				    dbo_dim_grade = Source{[Schema="dbo",Item="dim_grade"]}[Data],
+				    #"Removed Other Columns" = Table.SelectColumns(dbo_dim_grade, {"grade"}),
+				    #"Trimmed Text" = Table.TransformColumns(#"Removed Other Columns", {"grade", Text.Trim, type text}),
+				    #"Removed Duplicates" = Table.Distinct(#"Trimmed Text"),
+				    #"Filtered Rows" = Table.SelectRows(#"Removed Duplicates", each [grade] <> null and [grade] <> ""),
+				    #"Added Grade Rank" = Table.AddColumn(#"Filtered Rows", "grade_rank", each if [grade]="A" then 1 else if [grade]="B" then 2 else if [grade]="C" then 3 else if [grade]="D" then 4 else if [grade]="E" then 5 else if [grade]="F" then 6 else 7, Int64.Type)
+				in
+				    #"Added Grade Rank"
+
+	annotation PBI_ResultType = Table
+

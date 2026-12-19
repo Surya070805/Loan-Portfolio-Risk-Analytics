@@ -1,0 +1,72 @@
+{
+  "info": {
+    "name": "LendingClub Credit Intelligence API",
+    "description": "Postman collection covering health checks, XGBoost PD underwriting, Hybrid RAG with grounding & latency metrics, CFPB Reg B adverse action notices, and SQLite audit logs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8000"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health"
+      }
+    },
+    {
+      "name": "Predict Underwriting PD (Prime Applicant)",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/predict",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"loan_amnt\": 15000,\n  \"term\": \" 36 months\",\n  \"emp_length\": \"5 years\",\n  \"home_ownership\": \"MORTGAGE\",\n  \"annual_inc\": 85000,\n  \"verification_status\": \"Source Verified\",\n  \"purpose\": \"debt_consolidation\",\n  \"addr_state\": \"CA\",\n  \"dti\": 14.5,\n  \"delinq_2yrs\": 0,\n  \"fico_score\": 730,\n  \"revol_bal\": 10500,\n  \"revol_util\": 28.0,\n  \"total_acc\": 18\n}"
+        }
+      }
+    },
+    {
+      "name": "Query Credit Policy RAG (Hybrid RRF + Grounding)",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/policy-query",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"query\": \"What was the minimum FICO score required for loan approval?\",\n  \"period_filter\": \"Historical P2P Era (2007-2012)\",\n  \"top_k\": 4,\n  \"provider\": \"offline\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Generate CFPB Reg B Adverse Action Notice",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "url": "{{baseUrl}}/adverse-action",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"applicant_name\": \"Alex J. Taylor\",\n  \"applicant_address\": \"1248 Market Street, San Francisco, CA 94103\",\n  \"cra_name\": \"TransUnion LLC\",\n  \"fico_score\": 615,\n  \"reasons\": [\n    \"Debt-to-income ratio exceeds underwriting threshold (DTI > 35%)\",\n    \"Credit score below minimum prime threshold\"\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "Get Telemetry Metrics Summary",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/metrics/summary"
+      }
+    },
+    {
+      "name": "Get Recent Audit Logs",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/audit-logs?limit=20&status=all&module=all"
+      }
+    }
+  ]
+}

@@ -1,6 +1,8 @@
-# Large raw data files (exceeding GitHub 100MB limit)
+# Large raw & local Gold data layers (stored in MinIO / Fabric OneLake)
 *.csv
 *.tsv
+gold/
+gold_historical_2007_2014/
 
 # Compressed archives
 *.zip
@@ -8,7 +10,25 @@
 *.rar
 *.7z
 
-# Temp and OS cache files
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Local SQLite telemetry logs
+*.db
+*.db-wal
+*.db-shm
+
+# Power BI Project local machine cache and settings
+**/.pbi/
+
+# Python cache & test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS temp files
 Thumbs.db
 .DS_Store
 *.tmp

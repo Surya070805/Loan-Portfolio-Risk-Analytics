@@ -1,0 +1,219 @@
+"""FastAPI REST service exposing LendingClub Underwriting ML, Hybrid RAG, ECOA Notices & Telemetry."""
+import os
+import pickle
+import time
+from datetime import datetime, timezone
+from functools import lru_cache
+from typing import List, Literal, Optional
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from lendingclub_credit_rag import telemetry
+from lendingclub_credit_rag.llm_pipeline import CreditPolicyLLMPipeline
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODEL_DIR = os.path.join(BASE_DIR, "lendingclub_credit_rag", "model_artifacts")
+
+app = FastAPI(
+    title="LendingClub Credit Intelligence API",
+    version="1.0.0",
+    description="REST API for leakage-free XGBoost PD underwriting, Hybrid SEC/CFPB Policy RAG, grounding audits, and SQLite telemetry.",
+)
+
+
+@lru_cache(maxsize=1)
+def get_ml_artifacts():
+    with open(os.path.join(MODEL_DIR, "preprocessor.pkl"), "rb") as f:
+        preprocessor = pickle.load(f)
+    with open(os.path.join(MODEL_DIR, "xgb_credit_model.pkl"), "rb") as f:
+        xgb_model = pickle.load(f)
+    return preprocessor, xgb_model
+
+
+@lru_cache(maxsize=1)
+def get_rag_pipeline() -> CreditPolicyLLMPipeline:
+    return CreditPolicyLLMPipeline()
+
+
+class LoanApplication(BaseModel):
+    loan_amnt: float = Field(gt=0, le=50000, examples=[15000])
+    term: str = Field(default=" 36 months", examples=[" 36 months"])
+    emp_length: str = Field(default="5 years", examples=["5 years"])
+    home_ownership: str = Field(default="MORTGAGE", examples=["MORTGAGE"])
+    annual_inc: float = Field(gt=0, examples=[85000])
+    verification_status: str = Field(default="Source Verified", examples=["Source Verified"])
+    purpose: str = Field(default="debt_consolidation", examples=["debt_consolidation"])
+    addr_state: str = Field(default="CA", min_length=2, max_length=2, examples=["CA"])
+    dti: float = Field(ge=0, le=100, examples=[14.5])
+    delinq_2yrs: int = Field(default=0, ge=0, le=30, examples=[0])
+    fico_score: float = Field(ge=300, le=850, examples=[730])
+    revol_bal: float = Field(default=10000, ge=0, examples=[10500])
+    revol_util: float = Field(default=30.0, ge=0, le=200, examples=[28.0])
+    total_acc: int = Field(default=18, ge=1, le=200, examples=[18])
+
+
+class PolicyQueryRequest(BaseModel):
+    query: str = Field(min_length=3, examples=["What was the minimum FICO score required for loan approval?"])
+    period_filter: str = Field(default="All Periods", examples=["All Periods"])
+    top_k: int = Field(default=4, ge=1, le=8)
+    provider: Literal["offline", "gemini", "openai"] = Field(default="offline")
+    api_key: Optional[str] = Field(default="")
+
+
+class AdverseActionRequest(BaseModel):
+    applicant_name: str = Field(min_length=1, examples=["Alex J. Taylor"])
+    applicant_address: str = Field(min_length=1, examples=["1248 Market Street, San Francisco, CA 94103"])
+    cra_name: str = Field(default="TransUnion LLC")
+    fico_score: int = Field(ge=300, le=850, examples=[615])
+    reasons: List[str] = Field(min_length=1, max_length=4, examples=[["Debt-to-income ratio exceeds 35%"]])
+
+
+def _classify_decision(pd_prob: float, fico_score: float, dti: float):
+    if pd_prob < 0.12 and fico_score >= 680 and dti <= 25:
+        return "Grade A", "APPROVED (Prime Auto-Approval)"
+    if pd_prob < 0.18 and fico_score >= 640 and dti <= 35:
+        return "Grade B", "APPROVED (Standard Underwrite)"
+    if pd_prob < 0.24 and fico_score >= 620 and dti <= 40:
+        return "Grade C", "APPROVED (Higher Risk Premium)"
+    if pd_prob < 0.32:
+        return "Grade D / E", "MANUAL REVIEW (Strict Verification Required)"
+    return "Grade F / G", "DECLINED (Adverse Action Notice Required)"
+
+
+@app.get("/health")
+def health_check():
+    preprocessor, xgb_model = get_ml_artifacts()
+    rag = get_rag_pipeline()
+    return {
+        "status": "ok",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "ml_ready": preprocessor is not None and xgb_model is not None,
+        "chromadb_vectors": rag.collection.count(),
+        "lakehouse_total_loans": rag.lh_stats.get("total_rows", 0),
+    }
+
+
+@app.post("/predict")
+def predict_default_risk(payload: LoanApplication):
+    t_start = time.perf_counter()
+    try:
+        preprocessor, xgb_model = get_ml_artifacts()
+        df = pd.DataFrame([payload.model_dump()])
+        X_trans = preprocessor.transform(df)
+        pd_prob = float(xgb_model.predict_proba(X_trans)[0, 1])
+        grade, decision = _classify_decision(pd_prob, payload.fico_score, payload.dti)
+
+        risk_factors = []
+        if payload.dti > 30:
+            risk_factors.append(f"High Debt-to-Income Ratio ({payload.dti:.1f}%)")
+        if payload.fico_score < 660:
+            risk_factors.append(f"Sub-prime FICO Credit Score ({payload.fico_score:.0f})")
+        if payload.revol_util > 60:
+            risk_factors.append(f"Elevated Credit Line Utilization ({payload.revol_util:.0f}%)")
+        if payload.delinq_2yrs > 0:
+            risk_factors.append(f"Recent Delinquencies ({payload.delinq_2yrs} in past 24 months)")
+        if payload.loan_amnt > payload.annual_inc * 0.35:
+            risk_factors.append(f"Loan-to-Income Exposure ({payload.loan_amnt / payload.annual_inc:.1%})")
+
+        latency_ms = (time.perf_counter() - t_start) * 1000.0
+        req_id = telemetry.log_event(
+            module="underwriting_ml",
+            endpoint="/predict",
+            status="success",
+            provider="xgboost",
+            query_summary=f"FICO={payload.fico_score}, DTI={payload.dti}, Amt={payload.loan_amnt}, State={payload.addr_state}",
+            total_ms=latency_ms,
+            predicted_pd=pd_prob,
+            decision=decision,
+        )
+        return {
+            "request_id": req_id,
+            "predicted_pd": round(pd_prob, 4),
+            "risk_grade": grade,
+            "decision": decision,
+            "risk_factors": risk_factors,
+            "latency_ms": round(latency_ms, 2),
+        }
+    except Exception as exc:
+        latency_ms = (time.perf_counter() - t_start) * 1000.0
+        telemetry.log_event(
+            module="underwriting_ml",
+            endpoint="/predict",
+            status="error",
+            provider="xgboost",
+            query_summary=f"FICO={payload.fico_score}, DTI={payload.dti}",
+            total_ms=latency_ms,
+            error_message=str(exc),
+        )
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/policy-query")
+def query_credit_policy(payload: PolicyQueryRequest):
+    try:
+        rag = get_rag_pipeline()
+        result = rag.run_query(
+            payload.query,
+            period_filter=payload.period_filter,
+            top_k=payload.top_k,
+            provider=payload.provider,
+            api_key=payload.api_key or "",
+            endpoint="/policy-query",
+        )
+        return {
+            "request_id": result["request_id"],
+            "analysis": result["analysis"].model_dump(),
+            "grounding": result["grounding"].model_dump(),
+            "metrics": result["metrics"],
+            "citations_count": len(result["chunks"]),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/adverse-action")
+def generate_adverse_action(payload: AdverseActionRequest):
+    t_start = time.perf_counter()
+    notice_date = datetime.now(timezone.utc).strftime("%B %d, %Y")
+    reasons_block = "\n".join(f"{i}. {r}" for i, r in enumerate(payload.reasons[:4], 1))
+    notice_text = (
+        f"STATEMENT OF CREDIT DENIAL (Model Form C-1 - Regulation B, 12 C.F.R. Part 1002)\n"
+        f"Date: {notice_date}\n"
+        f"Applicant: {payload.applicant_name}\n"
+        f"Address: {payload.applicant_address}\n\n"
+        f"Principal Reasons:\n{reasons_block}\n\n"
+        f"CRA: {payload.cra_name} | Disclosed Credit Score: {payload.fico_score}\n"
+        f"Compliance Agency: Consumer Financial Protection Bureau, 1700 G Street NW, Washington, DC 20552"
+    )
+    latency_ms = (time.perf_counter() - t_start) * 1000.0
+    req_id = telemetry.log_event(
+        module="adverse_action",
+        endpoint="/adverse-action",
+        status="success",
+        provider="template_reg_b",
+        query_summary=f"FICO={payload.fico_score}, reasons={len(payload.reasons)}",
+        total_ms=latency_ms,
+    )
+    return {
+        "request_id": req_id,
+        "notice_date": notice_date,
+        "notice_text": notice_text,
+        "latency_ms": round(latency_ms, 2),
+    }
+
+
+@app.get("/audit-logs")
+def get_audit_logs(
+    limit: int = Query(default=50, ge=1, le=500),
+    status: Optional[str] = Query(default="all"),
+    module: Optional[str] = Query(default="all"),
+):
+    rows = telemetry.fetch_recent_logs(limit=limit, status_filter=status, module_filter=module)
+    return {"count": len(rows), "logs": rows}
+
+
+@app.get("/metrics/summary")
+def get_metrics():
+    return telemetry.get_metrics_summary()

@@ -65,10 +65,9 @@ table dim_date
 		mode: import
 		source =
 				let
-				    Source = Sql.Database("Surya\SQLEXPRESS", "Finance"),
-				    dbo_dim_date = Source{[Schema="dbo",Item="dim_date"]}[Data]
+				    Source = Parquet.Document(File.Contents("c:\\Users\\23f20\\Downloads\\Finance Dashboard\\gold\\dim_date.parquet"))
 				in
-				    dbo_dim_date
+				    Source
 
 	annotation PBI_ResultType = Table
 

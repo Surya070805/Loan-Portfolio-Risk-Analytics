@@ -1,15 +1,6 @@
 table dim_purpose
 	lineageTag: 19fccee5-8464-4378-b0a3-8d523a3ebec9
 
-	column purpose_key
-		dataType: int64
-		formatString: 0
-		lineageTag: 4c051886-7e51-4e34-b787-2e097cce7152
-		summarizeBy: none
-		sourceColumn: purpose_key
-
-		annotation SummarizationSetBy = Automatic
-
 	column purpose
 		dataType: string
 		lineageTag: 6e72a3d7-ddf1-4619-a751-b81bd8dae2a1
@@ -27,10 +18,8 @@ table dim_purpose
 		mode: import
 		source =
 				let
-				    Source = Sql.Database("Surya\SQLEXPRESS", "Finance"),
-				    dbo_dim_purpose = Source{[Schema="dbo",Item="dim_purpose"]}[Data]
+				    Source = Parquet.Document(File.Contents("c:\\Users\\23f20\\Downloads\\Finance Dashboard\\gold\\dim_purpose.parquet"))
 				in
-				    dbo_dim_purpose
+				    Source
 
 	annotation PBI_ResultType = Table
-

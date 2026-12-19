@@ -372,6 +372,15 @@ table vw_loans
 
 		annotation PBI_FormatHint = {"isGeneralNumber":true}
 
+	column is_matured
+		dataType: int64
+		formatString: 0
+		lineageTag: 2c4c001a-5de4-4dd0-935b-dff666efa4ae
+		summarizeBy: sum
+		sourceColumn: is_matured
+
+		annotation SummarizationSetBy = Automatic
+
 	column loan_outcome
 		dataType: string
 		lineageTag: 1c4c001a-5de4-4dd0-935b-dff666efa4af
@@ -461,10 +470,9 @@ table vw_loans
 		mode: import
 		source =
 				let
-				    Source = Sql.Database("Surya\SQLEXPRESS", "Finance"),
-				    dbo_vw_loans = Source{[Schema="dbo",Item="vw_loans"]}[Data]
+				    Source = Parquet.Document(File.Contents("c:\\Users\\23f20\\Downloads\\Finance Dashboard\\gold\\vw_loans.parquet"))
 				in
-				    dbo_vw_loans
+				    Source
 
 	annotation PBI_ResultType = Table
 

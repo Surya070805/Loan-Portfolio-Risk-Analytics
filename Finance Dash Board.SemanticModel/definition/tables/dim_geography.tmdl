@@ -1,15 +1,6 @@
 table dim_geography
 	lineageTag: 8fd05c4b-7b46-4e8b-bfa0-a90bc264acb2
 
-	column geography_key
-		dataType: int64
-		formatString: 0
-		lineageTag: 7e403819-3e6c-4e84-8799-75b6142f9524
-		summarizeBy: none
-		sourceColumn: geography_key
-
-		annotation SummarizationSetBy = Automatic
-
 	column addr_state
 		dataType: string
 		lineageTag: ec7e1d36-e23c-4d0c-a62e-8109e21783ed
@@ -26,11 +17,15 @@ table dim_geography
 		lineageTag: 489c661f-dd1b-4aa3-9bca-76f505840afe
 
 	/// US Census Bureau 4-region classification, mapped from addr_state.
-	column Region = SWITCH(dim_geography[addr_state], "AZ","West","CO","West","ID","West","MT","West","NV","West","NM","West","UT","West","WY","West","AK","West","CA","West","HI","West","OR","West","WA","West", "IL","Midwest","IN","Midwest","MI","Midwest","OH","Midwest","WI","Midwest","IA","Midwest","KS","Midwest","MN","Midwest","MO","Midwest","NE","Midwest","ND","Midwest","SD","Midwest", "DE","South","FL","South","GA","South","MD","South","NC","South","SC","South","VA","South","DC","South","WV","South","AL","South","KY","South","MS","South","TN","South","AR","South","LA","South","OK","South","TX","South", "CT","Northeast","ME","Northeast","MA","Northeast","NH","Northeast","RI","Northeast","VT","Northeast","NJ","Northeast","NY","Northeast","PA","Northeast", "Unknown")
+	column Region
 		dataType: string
 		displayFolder: Geographic Analysis
 		lineageTag: aabdae38-9786-4f88-a376-fe270f21a65e
+		summarizeBy: none
+		sourceColumn: Region
 		sortByColumn: 'Region Sort'
+
+		annotation SummarizationSetBy = Automatic
 
 	/// Per-state default rate, computed once per dim_geography row via relationship context transition to vw_loans.
 	column 'State Default Rate' = VAR StateLoans = CALCULATE(COUNTROWS(vw_loans)) VAR StateBad = CALCULATE(COUNTROWS(vw_loans), vw_loans[loan_outcome]="Bad") RETURN DIVIDE(StateBad, StateLoans, 0)
@@ -70,10 +65,8 @@ table dim_geography
 		mode: import
 		source =
 				let
-				    Source = Sql.Database("Surya\SQLEXPRESS", "Finance"),
-				    dbo_dim_geography = Source{[Schema="dbo",Item="dim_geography"]}[Data]
+				    Source = Parquet.Document(File.Contents("c:\\Users\\23f20\\Downloads\\Finance Dashboard\\gold\\dim_geography.parquet"))
 				in
-				    dbo_dim_geography
+				    Source
 
 	annotation PBI_ResultType = Table
-

@@ -1,0 +1,28 @@
+table dim_purpose
+	lineageTag: 19fccee5-8464-4378-b0a3-8d523a3ebec9
+
+	column purpose
+		dataType: string
+		lineageTag: 6e72a3d7-ddf1-4619-a751-b81bd8dae2a1
+		summarizeBy: none
+		sourceColumn: purpose
+
+		annotation SummarizationSetBy = Automatic
+
+	column 'Purpose Name' = SWITCH(dim_purpose[purpose], "debt_consolidation", "Debt Consolidation", "credit_card", "Credit Card", "home_improvement", "Home Improvement", "other", "Other", "major_purchase", "Major Purchase", "small_business", "Small Business", "car", "Car", "medical", "Medical", "moving", "Moving", "vacation", "Vacation", "house", "House", "wedding", "Wedding", "renewable_energy", "Renewable Energy", "educational", "Educational", dim_purpose[purpose])
+		dataType: string
+		lineageTag: a7e448b1-91d0-49ad-a81e-e1ace2265fa9
+		summarizeBy: none
+
+	partition dim_purpose = m
+		mode: import
+		source =
+				let
+				    Source = Sql.Database("4vbxggmue67uha7osa6guc27tu-x53k4gbhlmzevhnlpfj4qtq5ty.datawarehouse.fabric.microsoft.com", "lh_lending_club"),
+				    dbo_dim_purpose = Source{[Schema="dbo",Item="dim_purpose"]}[Data],
+				    #"Removed Extra" = Table.RemoveColumns(dbo_dim_purpose, {"purpose_name"}, MissingField.Ignore)
+				in
+				    #"Removed Extra"
+
+	annotation PBI_ResultType = Table
+

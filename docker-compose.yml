@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: lendingclub-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: lendingclub_crm
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./crm_service/db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d lendingclub_crm"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ml-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: lendingclub-fastapi
+    restart: unless-stopped
+    command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+
+  crm-service:
+    build:
+      context: ./crm_service
+      dockerfile: Dockerfile
+    container_name: lendingclub-crm
+    restart: unless-stopped
+    environment:
+      PORT: 4000
+      NODE_ENV: production
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/lendingclub_crm
+      ML_API_URL: http://ml-api:8000
+      WEBHOOK_SECRET: replace-with-strong-secret
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ml-api:
+        condition: service_started
+
+volumes:
+  pgdata:

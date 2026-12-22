@@ -23,6 +23,9 @@ gold_historical_2007_2014/
 # Power BI Project local machine cache and settings
 **/.pbi/
 
+# Node.js dependencies
+node_modules/
+
 # Python cache & test artifacts
 __pycache__/
 *.py[cod]

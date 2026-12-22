@@ -1,0 +1,13 @@
+import "dotenv/config";
+
+export const config = {
+  port: Number(process.env.PORT || 4000),
+  nodeEnv: process.env.NODE_ENV || "development",
+  logLevel: process.env.LOG_LEVEL || "info",
+  databaseUrl:
+    process.env.DATABASE_URL ||
+    "postgres://postgres:postgres@localhost:5432/lendingclub_crm",
+  mlApiUrl: (process.env.ML_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, ""),
+  mlApiTimeoutMs: Number(process.env.ML_API_TIMEOUT_MS || 15000),
+  webhookSecret: process.env.WEBHOOK_SECRET || "dev-webhook-secret",
+};

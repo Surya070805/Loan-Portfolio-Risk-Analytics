@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LendingClub Underwriting CRM (Node.js + PostgreSQL)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #1e3a8a;
+      --primary-hover: #1e40af;
+      --green-bg: #dcfce7; --green-tx: #166534;
+      --amber-bg: #fef3c7; --amber-tx: #92400e;
+      --red-bg: #fee2e2; --red-tx: #991b1b;
+      --blue-bg: #dbeafe; --blue-tx: #1e40af;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: 'Inter', system-ui, sans-serif;
+      background: var(--bg); color: var(--text); font-size: 14px;
+    }
+    header {
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 16px 28px; display: flex; justify-content: space-between; align-items: center;
+    }
+    header h1 { margin: 0; font-size: 18px; color: var(--primary); }
+    header p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .status-row { display: flex; gap: 8px; align-items: center; }
+    .pill {
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: #f1f5f9; color: var(--muted); border: 1px solid var(--border);
+    }
+    .pill.ok { background: var(--green-bg); color: var(--green-tx); border-color: #bbf7d0; }
+    .pill.err { background: var(--red-bg); color: var(--red-tx); border-color: #fecaca; }
+    main { max-width: 1240px; margin: 24px auto; padding: 0 24px; display: grid; gap: 20px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+    .grid-2 { display: grid; grid-template-columns: 380px 1fr; gap: 18px; align-items: start; }
+    h2 { margin: 0 0 12px; font-size: 15px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; font-weight: 500; }
+    input, select, textarea {
+      width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px;
+      font-family: inherit; font-size: 13px; background: #fff;
+    }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    button {
+      background: var(--primary); color: #fff; border: none; border-radius: 7px;
+      padding: 9px 14px; font-weight: 600; font-size: 13px; cursor: pointer;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary { background: #f1f5f9; color: var(--text); border: 1px solid var(--border); }
+    button.secondary:hover { background: #e2e8f0; }
+    .presets { display: flex; gap: 6px; margin-bottom: 10px; }
+    .presets button { flex: 1; padding: 6px; font-size: 11px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; display: inline-block; }
+    .APPROVED { background: var(--green-bg); color: var(--green-tx); }
+    .MANUAL_REVIEW { background: var(--amber-bg); color: var(--amber-tx); }
+    .DECLINED { background: var(--red-bg); color: var(--red-tx); }
+    .NEW, .CONTACTED, .CLOSED { background: var(--blue-bg); color: var(--blue-tx); }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .toolbar input, .toolbar select { width: auto; }
+    .toast { font-size: 12px; color: var(--green-tx); margin-top: 8px; min-height: 16px; }
+    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } .kpis { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>LendingClub Underwriting CRM</h1>
+      <p>Node.js + Express + PostgreSQL workflow engine connected to Python FastAPI ML & Hybrid RAG</p>
+    </div>
+    <div class="status-row">
+      <span id="dbStatus" class="pill">PostgreSQL: checking...</span>
+      <span id="mlStatus" class="pill">FastAPI ML: checking...</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="kpis">
+      <div class="card"><div class="kpi-label">Total CRM leads</div><div id="kpiLeads" class="kpi-val">—</div></div>
+      <div class="card"><div class="kpi-label">Requested volume</div><div id="kpiVol" class="kpi-val">—</div></div>
+      <div class="card"><div class="kpi-label">Average PD</div><div id="kpiPd" class="kpi-val">—</div></div>
+      <div class="card"><div class="kpi-label">Average FICO</div><div id="kpiFico" class="kpi-val">—</div></div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <h2>New loan lead intake</h2>
+        <div class="presets">
+          <button type="button" class="secondary" onclick="applyPreset('prime')">Prime</button>
+          <button type="button" class="secondary" onclick="applyPreset('review')">Review</button>
+          <button type="button" class="secondary" onclick="applyPreset('decline')">High risk</button>
+        </div>
+        <form id="leadForm">
+          <label>Applicant full name</label>
+          <input name="full_name" required value="Aarav Mehta" />
+          <div class="row-2">
+            <div><label>Phone</label><input name="phone" value="+91-9876543210" /></div>
+            <div><label>Email</label><input name="email" type="email" value="aarav@example.com" /></div>
+          </div>
+          <div class="row-2">
+            <div><label>Loan amount ($)</label><input name="loan_amnt" type="number" value="15000" required /></div>
+            <div><label>Annual income ($)</label><input name="annual_inc" type="number" value="85000" required /></div>
+          </div>
+          <div class="row-2">
+            <div><label>FICO score</label><input name="fico_score" type="number" min="300" max="850" value="735" required /></div>
+            <div><label>DTI (%)</label><input name="dti" type="number" step="0.1" value="14.5" required /></div>
+          </div>
+          <div class="row-2">
+            <div><label>Revolving util (%)</label><input name="revol_util" type="number" step="0.5" value="24" /></div>
+            <div><label>Delinquencies (2y)</label><input name="delinq_2yrs" type="number" value="0" /></div>
+          </div>
+          <div class="row-2">
+            <div><label>State</label><input name="addr_state" maxlength="2" value="CA" /></div>
+            <div><label>Assigned agent</label><input name="assigned_agent" value="Priya S." /></div>
+          </div>
+          <button type="submit" style="width:100%; margin-top:14px;">Create lead & run ML scoring</button>
+          <div id="formMsg" class="toast"></div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <h2 style="margin:0;">Pipeline leads (PostgreSQL)</h2>
+          <div style="display:flex; gap:8px;">
+            <select id="stageFilter" onchange="loadLeads()">
+              <option value="">All stages</option>
+              <option value="APPROVED">Approved</option>
+              <option value="MANUAL_REVIEW">Manual review</option>
+              <option value="DECLINED">Declined</option>
+              <option value="CONTACTED">Contacted</option>
+              <option value="CLOSED">Closed</option>
+            </select>
+            <input id="searchBox" placeholder="Search name/email" oninput="loadLeads()" />
+            <button type="button" class="secondary" onclick="refreshAll()">Refresh</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Applicant</th>
+                <th>Loan</th>
+                <th>FICO / DTI</th>
+                <th>PD / Grade</th>
+                <th>Stage</th>
+                <th>Agent</th>
+              </tr>
+            </thead>
+            <tbody id="leadsBody">
+              <tr><td colspan="6" style="color:var(--muted);">Loading leads...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Signed webhook subscriptions (HMAC-SHA256)</h2>
+      <form id="hookForm" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+        <input name="name" placeholder="Webhook name (e.g. CRM Alerts)" required style="flex:1; min-width:180px;" />
+        <input name="target_url" placeholder="https://example.com/webhook" type="url" required style="flex:2; min-width:260px;" />
+        <button type="submit">Register webhook</button>
+      </form>
+      <div id="hooksList" style="font-size:12px; color:var(--muted);">No webhooks registered yet.</div>
+    </section>
+  </main>
+
+  <script>
+    const presets = {
+      prime: { full_name: "Maya Lin", loan_amnt: 12000, annual_inc: 130000, fico_score: 785, dti: 10.5, revol_util: 12, delinq_2yrs: 0 },
+      review: { full_name: "Rohan Verma", loan_amnt: 18000, annual_inc: 62000, fico_score: 655, dti: 29, revol_util: 64, delinq_2yrs: 1 },
+      decline: { full_name: "Jordan Lee", loan_amnt: 25000, annual_inc: 36000, fico_score: 590, dti: 43, revol_util: 92, delinq_2yrs: 3 }
+    };
+
+    function applyPreset(key) {
+      const form = document.getElementById("leadForm");
+      Object.entries(presets[key]).forEach(([k, v]) => { if (form[k]) form[k].value = v; });
+    }
+
+    async function checkHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        const dbEl = document.getElementById("dbStatus");
+        const mlEl = document.getElementById("mlStatus");
+        const dbUp = data.dependencies?.postgresql?.status === "up";
+        const mlUp = data.dependencies?.fastapi_ml?.status === "up";
+        dbEl.textContent = dbUp ? "PostgreSQL: online" : "PostgreSQL: offline";
+        dbEl.className = "pill " + (dbUp ? "ok" : "err");
+        mlEl.textContent = mlUp ? "FastAPI ML: online" : "FastAPI ML: offline";
+        mlEl.className = "pill " + (mlUp ? "ok" : "err");
+      } catch {}
+    }
+
+    async function loadStats() {
+      try {
+        const res = await fetch("/api/leads/stats");
+        if (!res.ok) return;
+        const { summary } = await res.json();
+        document.getElementById("kpiLeads").textContent = summary.total_leads.toLocaleString();
+        document.getElementById("kpiVol").textContent = "$" + Math.round(summary.total_requested_volume).toLocaleString();
+        document.getElementById("kpiPd").textContent = summary.avg_pd_pct.toFixed(1) + "%";
+        document.getElementById("kpiFico").textContent = summary.avg_fico.toFixed(0);
+      } catch {}
+    }
+
+    async function loadLeads() {
+      const stage = document.getElementById("stageFilter").value;
+      const search = document.getElementById("searchBox").value;
+      const params = new URLSearchParams();
+      if (stage) params.set("stage", stage);
+      if (search) params.set("search", search);
+
+      const tbody = document.getElementById("leadsBody");
+      try {
+        const res = await fetch("/api/leads?" + params.toString());
+        if (!res.ok) throw new Error("Database unavailable");
+        const { leads } = await res.json();
+        if (!leads.length) {
+          tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No leads yet. Submit the form to create and score one.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = leads.map((l) => `
+          <tr>
+            <td><strong>${escapeHtml(l.full_name)}</strong><br><span style="color:var(--muted);font-size:11px;">${escapeHtml(l.email || l.phone || "")}</span></td>
+            <td>$${Number(l.loan_amnt).toLocaleString()}</td>
+            <td>${Number(l.fico_score).toFixed(0)} / ${Number(l.dti).toFixed(1)}%</td>
+            <td>${l.predicted_pd != null ? (Number(l.predicted_pd)*100).toFixed(1) + "%" : "—"}<br><span style="color:var(--muted);font-size:11px;">${escapeHtml(l.risk_grade || "Unscored")}</span></td>
+            <td><span class="badge ${l.stage}">${l.stage.replace("_", " ")}</span></td>
+            <td>${escapeHtml(l.assigned_agent || "Unassigned")}</td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" style="color:var(--red-tx);">${escapeHtml(err.message)} — start PostgreSQL to persist leads.</td></tr>`;
+      }
+    }
+
+    async function loadWebhooks() {
+      try {
+        const res = await fetch("/api/webhooks");
+        if (!res.ok) return;
+        const { webhooks } = await res.json();
+        const el = document.getElementById("hooksList");
+        if (!webhooks.length) { el.textContent = "No webhooks registered yet."; return; }
+        el.innerHTML = webhooks.map((w) =>
+          `<div style="padding:6px 0;border-bottom:1px solid var(--border);"><strong>${escapeHtml(w.name)}</strong> → <code>${escapeHtml(w.target_url)}</code> (${w.events.join(", ")})</div>`
+        ).join("");
+      } catch {}
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    document.getElementById("leadForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const body = Object.fromEntries(fd.entries());
+      const msg = document.getElementById("formMsg");
+      msg.textContent = "Submitting & scoring via FastAPI...";
+      try {
+        const res = await fetch("/api/leads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to create lead");
+        msg.textContent = data.warning
+          ? `Saved (${data.warning})`
+          : `Lead saved & scored: ${data.lead.risk_grade} → ${data.lead.stage}`;
+        refreshAll();
+      } catch (err) {
+        msg.textContent = "Error: " + err.message;
+      }
+    });
+
+    document.getElementById("hookForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target).entries());
+      await fetch("/api/webhooks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      e.target.reset();
+      loadWebhooks();
+    });
+
+    function refreshAll() { checkHealth(); loadStats(); loadLeads(); loadWebhooks(); }
+    refreshAll();
+  </script>
+</body>
+</html>

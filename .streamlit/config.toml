@@ -7,5 +7,61 @@ enableXsrfProtection = true
 primaryColor = "#1E3A8A"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F8FAFC"
+codeBackgroundColor = "#F1F5F9"
 textColor = "#0F172A"
-font = "sans serif"
+linkColor = "#1D4ED8"
+borderColor = "#E2E8F0"
+codeTextColor = "#1E293B"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "8px"
+buttonRadius = "8px"
+
+# Typography
+font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseFontSize = 14
+baseFontWeight = 400
+codeFontSize = "13px"
+headingFontSizes = ["30px", "22px", "18px", "16px", "14px", "12px"]
+headingFontWeights = [700, 600, 600, 600, 500, 500]
+linkUnderline = false
+
+# Semantic colors
+greenColor = "#15803D"
+greenBackgroundColor = "#DCFCE7"
+greenTextColor = "#166534"
+redColor = "#B91C1C"
+redBackgroundColor = "#FEE2E2"
+redTextColor = "#991B1B"
+orangeColor = "#B45309"
+orangeBackgroundColor = "#FEF3C7"
+orangeTextColor = "#92400E"
+blueColor = "#1D4ED8"
+blueBackgroundColor = "#DBEAFE"
+blueTextColor = "#1E40AF"
+grayColor = "#64748B"
+
+# Charts
+chartCategoricalColors = [
+    "#1E3A8A",
+    "#0284C7",
+    "#0F766E",
+    "#D97706",
+    "#DC2626",
+    "#7C3AED",
+    "#64748B",
+]
+
+# Dataframes
+dataframeBorderColor = "#E2E8F0"
+dataframeHeaderBackgroundColor = "#F8FAFC"
+
+[theme.sidebar]
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#F1F5F9"
+codeBackgroundColor = "#E2E8F0"
+textColor = "#0F172A"
+borderColor = "#E2E8F0"
+primaryColor = "#1E3A8A"

@@ -1,5 +1,62 @@
 import { config } from "../config.js";
 
+function isGradioSpace(url) {
+  return url.includes(".hf.space");
+}
+
+function normalizeBaseUrl(url) {
+  return url.replace(/\/(api|ml)\/?$/, "").replace(/\/+$/, "");
+}
+
+async function callGradioEndpoint(endpointName, args = []) {
+  const base = normalizeBaseUrl(config.mlApiUrl);
+  const startRes = await fetch(`${base}/gradio_api/call/${endpointName}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ data: args }),
+    signal: AbortSignal.timeout(config.mlApiTimeoutMs),
+  });
+
+  if (!startRes.ok) {
+    const text = await startRes.text().catch(() => "");
+    const err = new Error(`Gradio ${endpointName} start failed (${startRes.status}): ${text}`);
+    err.statusCode = 502;
+    throw err;
+  }
+
+  const { event_id } = await startRes.json();
+  if (!event_id) {
+    const err = new Error(`Gradio ${endpointName} did not return an event_id`);
+    err.statusCode = 502;
+    throw err;
+  }
+
+  const sseRes = await fetch(`${base}/gradio_api/call/${endpointName}/${event_id}`, {
+    signal: AbortSignal.timeout(config.mlApiTimeoutMs),
+  });
+  if (!sseRes.ok) {
+    const err = new Error(`Gradio ${endpointName} stream failed (${sseRes.status})`);
+    err.statusCode = 502;
+    throw err;
+  }
+
+  const sseText = await sseRes.text();
+  const dataLines = sseText
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trim());
+
+  if (!dataLines.length) {
+    const err = new Error(`Gradio ${endpointName} returned empty SSE response: ${sseText.slice(0, 200)}`);
+    err.statusCode = 502;
+    throw err;
+  }
+
+  const payload = JSON.parse(dataLines[dataLines.length - 1]);
+  const first = Array.isArray(payload) ? payload[0] : payload;
+  return typeof first === "string" ? JSON.parse(first) : first;
+}
+
 async function postJson(endpoint, body) {
   const url = `${config.mlApiUrl}${endpoint}`;
   const response = await fetch(url, {
@@ -20,6 +77,9 @@ async function postJson(endpoint, body) {
 }
 
 export async function checkMlHealth() {
+  if (isGradioSpace(config.mlApiUrl)) {
+    return callGradioEndpoint("health", []);
+  }
   const url = `${config.mlApiUrl}/health`;
   const response = await fetch(url, {
     signal: AbortSignal.timeout(4000),
@@ -31,7 +91,7 @@ export async function checkMlHealth() {
 }
 
 export function predictCreditRisk(application) {
-  return postJson("/predict", {
+  const payload = {
     loan_amnt: Number(application.loan_amnt),
     term: application.term,
     emp_length: application.emp_length,
@@ -46,19 +106,32 @@ export function predictCreditRisk(application) {
     revol_bal: Number(application.revol_bal ?? 10000),
     revol_util: Number(application.revol_util ?? 30),
     total_acc: Number(application.total_acc ?? 18),
-  });
+  };
+
+  if (isGradioSpace(config.mlApiUrl)) {
+    return callGradioEndpoint("predict", [JSON.stringify(payload)]);
+  }
+  return postJson("/predict", payload);
 }
 
 export function queryPolicyRag({ query, period_filter = "All Periods", top_k = 4, provider = "offline", api_key = "" }) {
-  return postJson("/policy-query", { query, period_filter, top_k, provider, api_key });
+  const payload = { query, period_filter, top_k, provider, api_key };
+  if (isGradioSpace(config.mlApiUrl)) {
+    return callGradioEndpoint("policy_query", [JSON.stringify(payload)]);
+  }
+  return postJson("/policy-query", payload);
 }
 
 export function generateAdverseAction({ applicant_name, applicant_address, cra_name = "TransUnion LLC", fico_score, reasons }) {
-  return postJson("/adverse-action", {
+  const payload = {
     applicant_name,
     applicant_address,
     cra_name,
     fico_score: Math.round(Number(fico_score)),
     reasons: reasons.length ? reasons.slice(0, 4) : ["Credit profile did not meet underwriting threshold"],
-  });
+  };
+  if (isGradioSpace(config.mlApiUrl)) {
+    return callGradioEndpoint("adverse_action", [JSON.stringify(payload)]);
+  }
+  return postJson("/adverse-action", payload);
 }

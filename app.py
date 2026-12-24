@@ -198,6 +198,29 @@ st.caption(
     "CFPB Reg B adverse action generator"
 )
 
+with st.container(horizontal=True):
+    st.link_button(
+        "Open Node.js + PostgreSQL CRM",
+        "https://loan-portfolio-risk-analytics.vercel.app",
+        icon=":material/rocket_launch:",
+        type="primary",
+    )
+    st.link_button(
+        "Live system health",
+        "https://loan-portfolio-risk-analytics.vercel.app/health",
+        icon=":material/monitor_heart:",
+    )
+    st.link_button(
+        "ML & RAG API (HF Spaces)",
+        "https://23f2003050-lendingclub-ml-api.hf.space",
+        icon=":material/api:",
+    )
+    st.link_button(
+        "GitHub repo",
+        "https://github.com/Surya070805/Loan-Portfolio-Risk-Analytics",
+        icon=":material/code:",
+    )
+
 # ---------------------------------------------------------
 # TABS
 # ---------------------------------------------------------

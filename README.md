@@ -27,6 +27,7 @@
 - [Technology Stack](#technology-stack)
 - [API & CRM Endpoints](#api--crm-endpoints)
 - [Repository Structure](#repository-structure)
+- [Incident Runbook & SQL Triage](#incident-runbook--sql-triage)
 - [Quick Start (Run Locally or with Docker)](#quick-start-run-locally-or-with-docker)
 - [Testing & Verification](#testing--verification)
 
@@ -180,10 +181,19 @@ flowchart TD
 ├── etl/                                  # DuckDB + MinIO S3 Gold Star Schema ETL
 ├── notebooks/                            # ML credit default modeling & reject inference
 ├── lendingclub_credit_rag/               # Hybrid RAG, ChromaDB (2,100 vectors) & ML artifacts
-├── sql/                                  # SQL Server star-schema queries & diagnostics
+├── docs/INCIDENT_RUNBOOK.md              # Incident playbook, real postmortems & weekly summary
+├── sql/                                  # SQL Server queries, SQLite & PostgreSQL incident triage
 ├── tests/                                # Python API & platform verification tests
 └── Finance Dash Board*.pbip              # Power BI / Fabric Lakehouse PBIP projects
 ```
+
+---
+
+## Incident Runbook & SQL Triage
+
+- **[docs/INCIDENT_RUNBOOK.md](docs/INCIDENT_RUNBOOK.md)** — Symptom-to-SQL triage playbook, 4 documented production incidents/fixes (`d858ada`, `6b47259`, `5c9aba0`, and `diagnostics.sql` path fix), and weekly telemetry snapshot.
+- **[sql/postgres_incident_triage.sql](sql/postgres_incident_triage.sql)** — 8 production PostgreSQL queries for webhook failures, stuck leads (`NEW`), daily p50/p95/p99 ML latency, RAG hallucinations, and single-lead end-to-end event tracing.
+- **[sql/diagnostics.sql](sql/diagnostics.sql)** — 5 SQLite diagnostic queries powering the live **SQL Diagnostics Explorer** inside the Streamlit **System Audit Logs** page.
 
 ---
 

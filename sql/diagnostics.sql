@@ -1,4 +1,4 @@
--- database: ../lendingclub_credit_rag/chroma_db/chroma.sqlite3
+-- database: ../lendingclub_credit_rag/telemetry.db
 -- ============================================================================
 -- LendingClub Credit Intelligence Platform — SQL Failure, Latency & Quality Diagnostics
 -- Target database: lendingclub_credit_rag/telemetry.db (SQLite)

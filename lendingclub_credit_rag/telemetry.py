@@ -2,9 +2,11 @@
 import json
 import logging
 import os
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -247,5 +249,126 @@ def get_metrics_summary(db_path: Optional[str] = None) -> Dict[str, Any]:
                 for r in by_mod_rows
             ],
         }
+    finally:
+        conn.close()
+
+
+DIAGNOSTIC_QUERIES: Dict[str, Dict[str, str]] = {
+    "Recent errors": {
+        "description": "Latest failed requests and exception messages for rapid triage.",
+        "sql": """SELECT
+    timestamp,
+    request_id,
+    module,
+    endpoint,
+    provider,
+    query_summary,
+    total_ms,
+    error_message
+FROM audit_logs
+WHERE status = 'error'
+ORDER BY timestamp DESC
+LIMIT 25;""",
+    },
+    "Latency by module": {
+        "description": "Request volume, error rate, and retrieval vs. generation latency per module.",
+        "sql": """SELECT
+    module,
+    COUNT(*) AS total_requests,
+    SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
+    ROUND(100.0 * SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) / COUNT(*), 2) AS error_rate_pct,
+    ROUND(AVG(retrieval_ms), 1) AS avg_retrieval_ms,
+    ROUND(AVG(generation_ms), 1) AS avg_generation_ms,
+    ROUND(AVG(total_ms), 1) AS avg_total_ms,
+    ROUND(MAX(total_ms), 1) AS max_total_ms
+FROM audit_logs
+GROUP BY module
+ORDER BY total_requests DESC;""",
+    },
+    "Slow requests (> 500 ms)": {
+        "description": "Requests exceeding 500 ms total latency to spot bottlenecks or cold starts.",
+        "sql": """SELECT
+    timestamp,
+    request_id,
+    module,
+    endpoint,
+    provider,
+    retrieval_ms,
+    generation_ms,
+    total_ms
+FROM audit_logs
+WHERE total_ms > 500
+ORDER BY total_ms DESC
+LIMIT 25;""",
+    },
+    "Hallucination flags": {
+        "description": "RAG responses flagged for hallucination or grounding score below 0.60.",
+        "sql": """SELECT
+    timestamp,
+    request_id,
+    provider,
+    period_filter,
+    query_summary,
+    grounding_score,
+    hallucination_flag,
+    top_cosine_score,
+    citation_count
+FROM audit_logs
+WHERE module = 'rag'
+  AND (hallucination_flag = 1 OR grounding_score < 0.60)
+ORDER BY timestamp DESC
+LIMIT 25;""",
+    },
+    "Underwriting decisions": {
+        "description": "Decision distribution and predicted PD range across ML underwriting calls.",
+        "sql": """SELECT
+    decision,
+    COUNT(*) AS applicant_count,
+    ROUND(AVG(predicted_pd) * 100, 2) AS avg_pd_pct,
+    ROUND(MIN(predicted_pd) * 100, 2) AS min_pd_pct,
+    ROUND(MAX(predicted_pd) * 100, 2) AS max_pd_pct
+FROM audit_logs
+WHERE module = 'underwriting_ml'
+  AND status = 'success'
+GROUP BY decision
+ORDER BY applicant_count DESC;""",
+    },
+}
+
+_DISALLOWED_SQL_RE = re.compile(
+    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX)\b",
+    re.IGNORECASE,
+)
+
+
+def run_readonly_sql(
+    sql: str,
+    db_path: Optional[str] = None,
+    max_rows: int = 200,
+) -> List[Dict[str, Any]]:
+    """Execute a validated read-only SELECT/WITH query against telemetry.db."""
+    stripped = (sql or "").strip()
+    if not stripped:
+        raise ValueError("Query cannot be empty.")
+
+    # Strip leading line comments and block comments before checking verb
+    cleaned = re.sub(r"(--[^\n]*\n|/\*.*?\*/)", " ", stripped, flags=re.DOTALL).strip()
+    without_trailing = cleaned.rstrip(";").strip()
+    if ";" in without_trailing:
+        raise ValueError("Only a single SQL statement is allowed.")
+    if not re.match(r"^(SELECT|WITH)\b", without_trailing, re.IGNORECASE):
+        raise ValueError("Only read-only SELECT or WITH queries are permitted.")
+    if _DISALLOWED_SQL_RE.search(without_trailing):
+        raise ValueError("Write or schema-modifying SQL keywords are blocked.")
+
+    init_db(db_path)
+    path = Path(db_path or DEFAULT_DB_PATH).resolve()
+    uri = f"file:{path.as_posix()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        cursor = conn.execute(without_trailing)
+        rows = cursor.fetchmany(int(max_rows))
+        return [dict(r) for r in rows]
     finally:
         conn.close()

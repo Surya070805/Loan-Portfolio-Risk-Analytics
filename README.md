@@ -1,72 +1,160 @@
-# LendingClub Enterprise Credit Intelligence & Risk Analytics Platform
+# LendingClub Credit Intelligence & Underwriting Platform
 
-An end-to-end **Data Engineering, Business Intelligence, Credit Risk ML, and Hybrid Regulatory RAG** platform built on the complete **2,260,668-loan (\$34.00 Billion)** SEC LendingClub dataset (2007–2018).
+> End-to-end **Polyglot Production Platform** combining **Data Engineering**, **Enterprise BI (Power BI / Fabric)**, **Leakage-Free Credit Risk ML**, **Hybrid Regulatory RAG**, and a **Node.js + PostgreSQL Underwriting CRM** across **2,260,668 SEC LendingClub loans ($34.00B)**.
 
 ---
 
-## Architecture Overview
+## Live Deployments (Try It in 30 Seconds)
+
+| Service | Live Link | What It Does & How to Use It | Stack |
+|---------|-----------|------------------------------|-------|
+| **Underwriting CRM Console** | [**loan-portfolio-risk-analytics.vercel.app**](https://loan-portfolio-risk-analytics.vercel.app) | Full-stack loan intake CRM & workflow tracker. Click **Prime**, **Review**, or **High risk** → submit to persist in **Neon PostgreSQL**, run live XGBoost PD scoring, auto-route stage, and register **HMAC-SHA256 webhooks**. | Node.js, Express, Neon PostgreSQL, Vercel |
+| **System Health Check** | [**`/health`**](https://loan-portfolio-risk-analytics.vercel.app/health) | Live dependency check confirming PostgreSQL (`neondb`), XGBoost ML (`ml_ready: true`), and Hybrid RAG (`chromadb_vectors: 2100`). | Express + PostgreSQL + HF Spaces |
+| **Streamlit Credit Intelligence Hub** | [**lendingclub-credit-intelligence.streamlit.app**](https://lendingclub-credit-intelligence.streamlit.app/) | Interactive executive analytics, portfolio charts (A–G grades), underwriting simulator, Hybrid SEC/CFPB Policy RAG (offline mode works with zero API keys), CFPB Reg B Form C-1 notice generator, and SQLite audit logs. | Python, Streamlit, XGBoost, ChromaDB |
+| **ML & Hybrid RAG Backend** | [**23f2003050-lendingclub-ml-api.hf.space**](https://23f2003050-lendingclub-ml-api.hf.space) | CPU-backed inference service exposing XGBoost PD scoring, Hybrid RAG policy search, and ECOA adverse action generation via Gradio API. | Python, FastAPI, XGBoost, ChromaDB, HF Spaces |
+
+> **Tip for Reviewers:** Both apps run completely without API keys or login. On the **CRM**, try creating a lead with any preset to watch real-time scoring and persistence. On **Streamlit**, keep **Offline local synthesis** selected to query SEC filings immediately.
+
+---
+
+## Quick Navigation
+
+- [Live Deployments](#live-deployments-try-it-in-30-seconds)
+- [At a Glance (Recruiter Summary)](#at-a-glance-recruiter-summary)
+- [System Architecture](#system-architecture)
+- [Core Engineering Pillars](#core-engineering-pillars)
+- [Key Technical Challenges Solved](#key-technical-challenges-solved)
+- [Technology Stack](#technology-stack)
+- [API & CRM Endpoints](#api--crm-endpoints)
+- [Repository Structure](#repository-structure)
+- [Quick Start (Run Locally or with Docker)](#quick-start-run-locally-or-with-docker)
+- [Testing & Verification](#testing--verification)
+
+---
+
+## At a Glance (Recruiter Summary)
+
+- **Scale:** Complete **2,260,668 funded loans ($34.00B)** (2007–2018) + **27.65M rejected applications** analyzed for reject inference.
+- **Data Engineering:** Streaming **MinIO S3 + DuckDB** medallion ETL cutting raw CSV footprint from `1.8 GB` to `41.8 MB` Parquet with **sub-second (`0.85s`)** vectorized SQL scans.
+- **ML & AI:** Leakage-free **XGBoost PD engine** (~56 ms inference) + **Hybrid RAG** (ChromaDB `2,100` vectors + BM25 Reciprocal Rank Fusion, `Recall@4 = 100%`, `MRR@4 = 0.850`).
+- **Full-Stack Backend:** Production-style **Node.js + Express + PostgreSQL (Neon)** microservice with normalized relational schema, immutable audit events, Zod validation, rate limiting, and **HMAC-SHA256 signed webhooks**.
+- **Compliance:** Automated **CFPB Regulation B (ECOA) Model Form C-1** adverse action notices with Pydantic-validated policy cross-verification.
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart TD
-    subgraph Bronze["1. Bronze Layer (MinIO S3 Object Storage)"]
-        RAW["accepted_2007_to_2018Q4.csv<br/>2,260,668 SEC Loans ($34.00B)"]
+    subgraph User["Users & External Systems"]
+        UI_CRM["CRM Console (Vercel)<br/>loan-portfolio-risk-analytics.vercel.app"]
+        UI_ST["BI & RAG Hub (Streamlit Cloud)<br/>lendingclub-credit-intelligence.streamlit.app"]
+        WH["Webhook Receivers<br/>(HMAC-SHA256 Signed Alerts)"]
     end
 
-    subgraph SilverGold["2. Silver/Gold Layer (DuckDB Columnar ETL -> ZSTD Parquet)"]
-        VINT["gold_historical_2007_2014/<br/>466,345 Loans ($6.66B, 100% Matured)"]
-        MOD["gold/<br/>1,794,323 Loans ($27.34B, Modern Era)"]
+    subgraph NodeCRM["Node.js + Express CRM Service (crm_service/)"]
+        API_NODE["Express REST API + Zod + Helmet + Rate Limit"]
+        PG[("Neon PostgreSQL<br/>loan_leads, lead_events,<br/>webhooks, policy_checks")]
     end
 
-    subgraph BI["3. Enterprise BI & Microsoft Fabric"]
-        PBIP_V["Finance Dash Board (2007-2014 Vintage).pbip"]
-        PBIP_LH["Finance Dash Board (Lakehouse).pbip -> lh_lending_club"]
-        PBIP_SQL["Finance Dash Board (SQL Server Express).pbix"]
-    end
-
-    subgraph App["4. Deployable AI Platform (app.py — Streamlit + Docker)"]
-        ML["Calibrated XGBoost + Scorecard Engine<br/>(Zero Post-Origination Leakage)"]
+    subgraph PyML["Python ML & Hybrid RAG Engine (api.py / HF Spaces)"]
+        XGB["Calibrated XGBoost PD Engine<br/>(Application-Time Features Only)"]
         RAG["Hybrid Regulatory RAG<br/>(ChromaDB 2,100 Vectors + BM25 RRF)"]
-        ECOA["CFPB Reg B Model Form C-1<br/>Adverse Action Notice Generator"]
+        ECOA["CFPB Reg B Form C-1 Generator"]
     end
 
-    RAW --> VINT & MOD
-    VINT --> PBIP_V
-    MOD --> PBIP_LH
-    RAW --> ML
-    App --> RAG --> ECOA
+    subgraph Lakehouse["Offline Data Engineering & Enterprise BI"]
+        RAW["MinIO S3 Bronze<br/>2.26M Funded + 27.65M Rejected"]
+        DUCK["DuckDB SIMD ETL → ZSTD Parquet<br/>(41.8 MB Star Schema)"]
+        BI["Power BI (PBIP/TMDL/DAX)<br/>& Microsoft Fabric Direct Lake"]
+    end
+
+    UI_CRM --> API_NODE
+    API_NODE --> PG
+    API_NODE --> XGB & RAG & ECOA
+    API_NODE --> WH
+    UI_ST --> XGB & RAG & ECOA
+    RAW --> DUCK --> BI
+    RAW --> XGB
 ```
 
 ---
 
 ## Core Engineering Pillars
 
-### 1. Full Portfolio Data Engineering (`etl/`)
-- **Complete SEC Reconciliation**: Eliminates silent filtering bias by reconciling **100% of all 2,260,668 originated loans** across two distinct lifecycle eras:
-  - **2007–2014 Foundation & GFC Vintage**: **466,345 loans** (\$6.66B funded, 13.83% avg rate, 100% matured outcomes).
-  - **2015–2018 Modern Institutional Era**: **1,794,323 loans** (\$27.34B funded, 12.90% avg rate, `is_matured` seasoning flag).
-- **Zero-Cloud-Compute Local Lakehouse**: Streams raw multi-GB CSVs directly from MinIO S3 via DuckDB HTTPFS into compressed Star Schema Parquet (`vw_loans`, `dim_date`, `dim_grade`, `dim_purpose`, `dim_geography`).
+### 1. Node.js + PostgreSQL Underwriting CRM (`crm_service/`)
+- **Polyglot separation of concerns:** Node.js/Express owns CRM state, workflows, audit logs, and webhooks; Python/FastAPI handles ML & RAG inference.
+- **Normalized PostgreSQL schema** (`crm_service/db/schema.sql`): `loan_leads`, `lead_events` (immutable audit timeline), `webhooks`, `webhook_deliveries`, and `policy_checks`.
+- **Event-driven signed webhooks:** Every `lead.scored`, `lead.declined`, and `lead.stage_changed` event is signed with **HMAC-SHA256** (`X-Signature-256`) and logged with latency and HTTP status.
+- **Production hardening:** `helmet`, `cors`, `express-rate-limit`, `zod` validation, `pino` structured logging, graceful shutdown, and Vercel serverless support (`crm_service/api/index.js`).
 
-### 2. Enterprise BI & Fabric Semantic Models (`.pbip` / PBIR / TMDL)
-- **Three Parallel BI Pipelines** in Power BI Developer Mode (`TMDL` + `PBIR`):
+### 2. Full Portfolio Data Engineering (`etl/`)
+- **Complete SEC Reconciliation:** Reconciles **100% of all 2,260,668 originated loans** across two lifecycle eras:
+  - **2007–2014 Foundation & GFC Vintage:** `466,345` loans ($6.66B funded, 100% matured outcomes).
+  - **2015–2018 Modern Institutional Era:** `1,794,323` loans ($27.34B funded, `is_matured` seasoning flag).
+- **Local Lakehouse:** Streams multi-GB CSVs from MinIO S3 via DuckDB HTTPFS into compressed Star Schema Parquet (`vw_loans`, `dim_date`, `dim_grade`, `dim_purpose`, `dim_geography`).
+
+### 3. Enterprise BI & Fabric Semantic Models (`.pbip` / PBIR / TMDL)
+- **Three parallel BI pipelines** in Power BI Developer Mode (`TMDL` + `PBIR`):
   - [Finance Dash Board (2007-2014 Vintage).pbip](Finance%20Dash%20Board%20(2007-2014%20Vintage).pbip) — Historical GFC/IPO vintage analytics.
-  - [Finance Dash Board (Lakehouse).pbip](Finance%20Dash%20Board%20(Lakehouse).pbip) — Connected to Microsoft Fabric `lh_lending_club` SQL analytics endpoint alongside `sm_loan_portfolio_directlake` for Gateway vs. Cloud refresh benchmarking.
-  - [Finance Dash Board.pbip](Finance%20Dash%20Board.pbip) — Local ZSTD Gold Parquet analytics model.
-- Includes **22 DAX measures**, calibrated risk tiering, and sorted Star Schema dimensions (`Grade A–G`, `Region`, `Purpose Name`).
+  - [Finance Dash Board (Lakehouse).pbip](Finance%20Dash%20Board%20(Lakehouse).pbip) — Connected to Microsoft Fabric `lh_lending_club` alongside Direct Lake benchmarking.
+  - [Finance Dash Board.pbip](Finance%20Dash%20Board.pbip) — Local ZSTD Gold Parquet analytics model with **22 DAX measures**.
 
-### 3. Leakage-Free Credit Risk Modeling (`notebooks/`, `lendingclub_credit_rag/train_underwriting_model.py`)
-- Predicts **Probability of Default (PD)** strictly using **application-time features** (`fico_score`, `dti`, `annual_inc`, `revol_bal`, `revol_util`, `loan_amnt`, `term`, `emp_length`, `home_ownership`, `purpose`, `verification_status`) with zero post-origination leakage (`recoveries`, `total_pymnt`).
+### 4. Leakage-Free Credit Risk Modeling (`notebooks/`, `lendingclub_credit_rag/`)
+- Predicts **Probability of Default (PD)** strictly using **application-time features** (`fico_score`, `dti`, `annual_inc`, `revol_bal`, `revol_util`, `loan_amnt`, `term`, `emp_length`, `home_ownership`, `purpose`, `verification_status`) — zero post-origination leakage (`recoveries`, `total_pymnt`).
 - Outputs Basel-aligned Credit Grades (`A`–`G`), automated approval/review/decline routing, and top quantitative risk drivers.
 
-### 4. Hybrid Regulatory RAG & CFPB Reg B Compliance (`lendingclub_credit_rag/`, `app.py`)
-- **Primary Filing Corpus (2,100 Chunks)**: Indexed from 5 real regulatory sources:
+### 5. Hybrid Regulatory RAG & CFPB Reg B Compliance (`lendingclub_credit_rag/`, `app.py`)
+- **Primary Filing Corpus (`2,100` chunks):** Indexed from 5 real regulatory sources:
   1. LendingClub 2009 SEC Prospectus (Form 424B3)
   2. LendingClub 2017 Annual Report (Form 10-K)
   3. LendingClub 2019 Credit & Collection Policy (Exhibit 10.1)
   4. LendingClub 2024–2025 Annual Report (Form 10-K, post-Radius Bank acquisition)
   5. CFPB Regulation B / Equal Credit Opportunity Act (12 C.F.R. Part 1002)
-- **Hybrid Retrieval + RRF**: Fuses **ChromaDB** dense cosine similarity (`all-MiniLM-L6-v2`, 384-d) with **BM25** lexical scoring via Reciprocal Rank Fusion (`Recall@4 = 100%`, `MRR@4 = 0.850`), metadata-filtered across all 5 policy eras.
-- **Pydantic Data Contracts & Lakehouse Verification**: Every response conforms to `CreditPolicyAnalysis` (`schemas.py`) and cross-checks policy claims against live/pre-aggregated 2.26M loan portfolio metrics (`portfolio_stats.json`).
-- **ECOA Adverse Action Generator**: Automatically maps high-risk model rejections into downloadable CFPB **Model Form C-1** notices.
+- **Hybrid Retrieval + RRF:** Fuses **ChromaDB** dense cosine similarity (`all-MiniLM-L6-v2`, 384-d) with **BM25** lexical scoring via Reciprocal Rank Fusion (`Recall@4 = 100%`, `MRR@4 = 0.850`).
+- **Pydantic Data Contracts & Grounding Audit:** Cross-checks claims against reconciled portfolio stats (`portfolio_stats.json`) and generates downloadable CFPB **Model Form C-1** notices.
+
+---
+
+## Key Technical Challenges Solved
+
+1. **Data Reconciliation (~1.05M filtered subset → 2.26M full SEC dataset):** Replaced brittle SQL imports with streaming MinIO + DuckDB ETL, separating matured 2007–2014 vintage loans from 2015–2018 modern loans with automated reconciliation verification (`etl/verify_reconciliation.py`).
+2. **Semantic Model & Connection Mismatches:** Standardized Power BI models across SQL Server Express, local Parquet, and Microsoft Fabric Lakehouse (`Direct Lake`) using a unified Star Schema in **PBIP/TMDL** with consistent DAX measures.
+3. **Reject Inference & Post-Origination Leakage:** Addressed selection bias using the **27.65M rejected applications** in the modeling notebook and strictly removed post-origination leakage features.
+4. **Cloud Deployment Constraints (ZeroGPU + Serverless):** Adapted the Node.js CRM for **Vercel serverless + Neon pooled PostgreSQL**, isolated Python ML/RAG on Hugging Face Spaces using native Gradio CPU endpoints, and forced CPU-only PyTorch init (`CUDA_VISIBLE_DEVICES=""` + `torch.cuda.is_available = lambda: False`) so all 2,100 ChromaDB vectors load reliably with zero GPU quota errors.
+
+---
+
+## Technology Stack
+
+| Layer | Technologies |
+|-------|--------------|
+| **Frontend / UI** | Streamlit (`1.63`), HTML/CSS/JS CRM Console |
+| **Backend Services** | Node.js, Express, FastAPI, Uvicorn, Gradio API |
+| **Databases & Storage** | PostgreSQL (Neon), DuckDB, ChromaDB (Vector DB), SQLite, SQL Server, MinIO (S3), Parquet |
+| **ML & AI / RAG** | XGBoost, Scikit-learn, Sentence-Transformers (`all-MiniLM-L6-v2`), BM25 + RRF, Pydantic, Gemini/OpenAI (optional) |
+| **BI & Analytics** | Power BI (PBIP, PBIR, TMDL, DAX), Microsoft Fabric Direct Lake |
+| **DevOps & Hosting** | Vercel, Hugging Face Spaces, Streamlit Cloud, Docker, Docker Compose, GitHub Actions CI |
+| **Validation & Security** | Zod, Helmet, Express Rate Limit, Pino, HMAC-SHA256 Webhooks |
+
+---
+
+## API & CRM Endpoints
+
+| Service | Method | Route | Description |
+|---------|--------|-------|-------------|
+| CRM (Node.js) | `GET` | `/health` | Live check for Neon PostgreSQL, ML model, and ChromaDB vectors |
+| CRM (Node.js) | `GET` | `/api/leads/stats` | PostgreSQL-aggregated KPIs (counts, volume, avg PD, avg FICO) |
+| CRM (Node.js) | `GET` | `/api/leads` | List/filter leads by `stage`, `risk_grade`, `search` |
+| CRM (Node.js) | `POST` | `/api/leads` | Create lead → auto-score via ML API → auto-route → dispatch webhooks |
+| CRM (Node.js) | `GET` | `/api/leads/:id` | Lead details + immutable `lead_events` audit timeline |
+| CRM (Node.js) | `PATCH` | `/api/leads/:id/stage` | Update CRM stage / agent + emit signed webhook |
+| CRM (Node.js) | `POST` | `/api/leads/:id/notes` | Log analyst call / follow-up note |
+| CRM (Node.js) | `POST` | `/api/policy/query` | Run Hybrid RAG query and log to `policy_checks` |
+| CRM (Node.js) | `POST` | `/api/webhooks` | Register HMAC-SHA256 signed webhook subscription |
+| ML API (Python) | `POST` | `/predict` | XGBoost default probability, Basel grade & risk drivers |
+| ML API (Python) | `POST` | `/policy-query` | Hybrid ChromaDB + BM25 RRF policy query with grounding audit |
+| ML API (Python) | `POST` | `/adverse-action` | Generate CFPB Regulation B Model Form C-1 notice |
 
 ---
 
@@ -74,69 +162,68 @@ flowchart TD
 
 ```text
 ├── .github/workflows/ci.yml              # Automated CI validation (ML inference + Hybrid RAG)
-├── .streamlit/config.toml                # Production Streamlit theme & server config
-├── .env.example                          # Template for optional GEMINI / OPENAI / MINIO vars
-├── Dockerfile                            # Containerized deployment image
-├── requirements.txt                      # Portable Python dependencies
+├── .streamlit/config.toml                # Streamlit fintech theme & typography config
+├── Dockerfile                            # Container image (Streamlit / FastAPI)
+├── docker-compose.yml                    # One-command Postgres 16 + FastAPI + Node.js CRM
+├── requirements.txt                      # Python dependencies
 ├── app.py                                # Streamlit Credit Intelligence Hub
-├── run_app.bat                           # Windows 1-click app launcher
+├── api.py                                # FastAPI ML, Hybrid RAG & ECOA REST service
+│
+├── crm_service/                          # Node.js + Express + PostgreSQL CRM (Vercel-ready)
+│   ├── api/index.js                      # Vercel serverless Express entrypoint
+│   ├── vercel.json                       # Serverless routing config
+│   ├── db/schema.sql                     # Normalized PostgreSQL 16 schema
+│   ├── public/index.html                 # Interactive CRM console UI
+│   ├── src/                              # Routes, ML client, HMAC webhook service, middleware
+│   └── test/app.test.js                  # Node built-in test suite (node --test)
 │
 ├── etl/                                  # DuckDB + MinIO S3 Gold Star Schema ETL
-│   ├── s3_config.py
-│   ├── extract_historical_2007_2014.py
-│   ├── extract_modern_full.py
-│   ├── generate_modern_dims.py
-│   └── verify_reconciliation.py
-│
-├── notebooks/                            # ML Credit Default Modeling & Reject Inference
-│   └── lending-club-loan-defaulters-prediction.ipynb
-│
-├── lendingclub_credit_rag/               # Hybrid RAG, ChromaDB, Pydantic & ML Artifacts
-│   ├── download_corpus.py
-│   ├── chunk_and_enrich.py
-│   ├── generate_embeddings.py
-│   ├── build_chroma_db.py
-│   ├── schemas.py
-│   ├── llm_pipeline.py
-│   ├── train_underwriting_model.py
-│   ├── evaluate_rag.py
-│   ├── portfolio_stats.json
-│   ├── chroma_db/
-│   └── model_artifacts/
-│
-├── sql/                                  # Legacy SQL Server star-schema queries & docs
-├── scripts/                              # Local MinIO & DuckDB launcher utilities
-├── tests/                                # Automated verification suite
-│   └── test_platform.py
-│
-├── Finance Dash Board.pbip               # Local Gold Parquet PBIP project
-├── Finance Dash Board (Lakehouse).pbip   # Microsoft Fabric Lakehouse PBIP project
-└── Finance Dash Board (2007-2014 Vintage).pbip  # 2007-2014 Vintage PBIP project
+├── notebooks/                            # ML credit default modeling & reject inference
+├── lendingclub_credit_rag/               # Hybrid RAG, ChromaDB (2,100 vectors) & ML artifacts
+├── sql/                                  # SQL Server star-schema queries & diagnostics
+├── tests/                                # Python API & platform verification tests
+└── Finance Dash Board*.pbip              # Power BI / Fabric Lakehouse PBIP projects
 ```
 
 ---
 
-## Quick Start & Deployment
+## Quick Start (Run Locally or with Docker)
 
-### Option 1: Run Locally
+### Option 1: Full Stack via Docker Compose (PostgreSQL + FastAPI + Node.js CRM)
+```bash
+docker compose up --build
+```
+- CRM Console & API: `http://localhost:4000`
+- FastAPI Swagger Docs: `http://localhost:8000/docs`
+- PostgreSQL: `localhost:5432`
+
+### Option 2: Run Streamlit Hub Locally
 ```bash
 pip install -r requirements.txt
 streamlit run app.py --server.port 8501
 ```
-*(Or double-click `run_app.bat` on Windows. Offline RAG synthesis and ML underwriting work immediately with zero API keys; optionally add a Gemini or OpenAI key in the sidebar.)*
+*(Or double-click `run_app.bat` on Windows. Works immediately offline with zero API keys.)*
 
-### Option 2: Run via Docker
+### Option 3: Run Node.js CRM Service Locally
 ```bash
-docker build -t lendingclub-credit-intelligence .
-docker run -p 8501:8501 lendingclub-credit-intelligence
+cd crm_service
+cp .env.example .env
+npm install
+npm run dev
 ```
 
-### Option 3: Deploy to Streamlit Community Cloud
-1. Push this repository to GitHub (`.gitignore` automatically excludes large raw CSVs, local `.pbi` caches, and `.env` secrets while preserving `lendingclub_credit_rag/chroma_db/`, `model_artifacts/`, and `portfolio_stats.json`).
-2. Create a new app in [Streamlit Community Cloud](https://share.streamlit.io/) pointing to `app.py`.
-3. Optionally add `GEMINI_API_KEY` or `OPENAI_API_KEY` in **App Secrets** (or let users supply keys in the UI or use Offline Synthesis).
+---
 
-### Run Automated Verification Tests
+## Testing & Verification
+
 ```bash
+# Python ML, Hybrid RAG & API checks
 python tests/test_platform.py
+
+# Node.js CRM tests (Zod validation, HMAC-SHA256 signing, routing)
+cd crm_service && npm test
 ```
+
+Latest verified checks:
+- `crm_service`: **4/4** tests passing (`node --test`).
+- Production `/health`: `postgresql: up (neondb)`, `ml_ready: true`, `rag_status: ready`, `chromadb_vectors: 2100`.

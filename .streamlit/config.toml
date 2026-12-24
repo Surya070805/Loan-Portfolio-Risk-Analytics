@@ -4,9 +4,9 @@ enableCORS = false
 enableXsrfProtection = true
 
 [theme]
-primaryColor = "#1E3A8A"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F8FAFC"
+primaryColor = "#0F2D5C"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#FFFFFF"
 codeBackgroundColor = "#F1F5F9"
 textColor = "#0F172A"
 linkColor = "#1D4ED8"
@@ -15,7 +15,7 @@ codeTextColor = "#1E293B"
 showWidgetBorder = true
 showSidebarBorder = true
 baseRadius = "8px"
-buttonRadius = "8px"
+buttonRadius = "6px"
 
 # Typography
 font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
@@ -24,44 +24,44 @@ codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+
 baseFontSize = 14
 baseFontWeight = 400
 codeFontSize = "13px"
-headingFontSizes = ["30px", "22px", "18px", "16px", "14px", "12px"]
+headingFontSizes = ["28px", "20px", "17px", "15px", "14px", "12px"]
 headingFontWeights = [700, 600, 600, 600, 500, 500]
 linkUnderline = false
 
-# Semantic colors
-greenColor = "#15803D"
-greenBackgroundColor = "#DCFCE7"
-greenTextColor = "#166534"
+# Institutional semantic colors
+greenColor = "#047857"
+greenBackgroundColor = "#ECFDF5"
+greenTextColor = "#065F46"
 redColor = "#B91C1C"
-redBackgroundColor = "#FEE2E2"
+redBackgroundColor = "#FEF2F2"
 redTextColor = "#991B1B"
 orangeColor = "#B45309"
-orangeBackgroundColor = "#FEF3C7"
+orangeBackgroundColor = "#FFFBEB"
 orangeTextColor = "#92400E"
 blueColor = "#1D4ED8"
-blueBackgroundColor = "#DBEAFE"
+blueBackgroundColor = "#EFF6FF"
 blueTextColor = "#1E40AF"
 grayColor = "#64748B"
 
-# Charts
+# Executive chart palette
 chartCategoricalColors = [
-    "#1E3A8A",
-    "#0284C7",
-    "#0F766E",
-    "#D97706",
-    "#DC2626",
-    "#7C3AED",
+    "#0F2D5C",
+    "#1D4ED8",
+    "#047857",
+    "#B45309",
+    "#B91C1C",
+    "#475569",
     "#64748B",
 ]
 
-# Dataframes
+# Dataframe styling
 dataframeBorderColor = "#E2E8F0"
-dataframeHeaderBackgroundColor = "#F8FAFC"
+dataframeHeaderBackgroundColor = "#F1F5F9"
 
 [theme.sidebar]
-backgroundColor = "#F8FAFC"
+backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F1F5F9"
 codeBackgroundColor = "#E2E8F0"
 textColor = "#0F172A"
 borderColor = "#E2E8F0"
-primaryColor = "#1E3A8A"
+primaryColor = "#0F2D5C"

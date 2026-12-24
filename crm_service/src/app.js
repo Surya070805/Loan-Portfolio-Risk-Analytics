@@ -51,8 +51,8 @@ export function createApp({ enableLogging = true } = {}) {
       status: dbOk && mlOk ? "ok" : dbOk ? "degraded_ml_offline" : "unhealthy",
       timestamp: new Date().toISOString(),
       dependencies: {
-        postgresql: dbOk ? { status: "up", ...dbCheck.value } : { status: "down", error: dbCheck.reason?.message },
-        fastapi_ml: mlOk ? { status: "up", ...mlCheck.value } : { status: "down", error: mlCheck.reason?.message },
+        postgresql: dbOk ? { ...dbCheck.value, status: "up" } : { status: "down", error: dbCheck.reason?.message },
+        fastapi_ml: mlOk ? { ...mlCheck.value, status: "up" } : { status: "down", error: mlCheck.reason?.message },
       },
     });
   });

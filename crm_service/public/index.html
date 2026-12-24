@@ -197,8 +197,8 @@
         const data = await res.json();
         const dbEl = document.getElementById("dbStatus");
         const mlEl = document.getElementById("mlStatus");
-        const dbUp = data.dependencies?.postgresql?.status === "up";
-        const mlUp = data.dependencies?.fastapi_ml?.status === "up";
+        const dbUp = ["up", "ok"].includes(data.dependencies?.postgresql?.status);
+        const mlUp = ["up", "ok"].includes(data.dependencies?.fastapi_ml?.status);
         dbEl.textContent = dbUp ? "PostgreSQL: online" : "PostgreSQL: offline";
         dbEl.className = "pill " + (dbUp ? "ok" : "err");
         mlEl.textContent = mlUp ? "FastAPI ML: online" : "FastAPI ML: offline";

@@ -87,16 +87,33 @@ jobs:
       - name: Verify SQLite diagnostics.sql & read-only guardrails
         run: |
           python -c "
-          import sqlite3, pathlib
+          import sqlite3, pathlib, tempfile, os
           from lendingclub_credit_rag import telemetry
-          sql_text = pathlib.Path('sql/diagnostics.sql').read_text(encoding='utf-8')
-          conn = sqlite3.connect('file:lendingclub_credit_rag/telemetry.db?mode=ro', uri=True)
-          for stmt in [s.strip() for s in sql_text.split(';') if s.strip()]:
-              conn.execute(stmt).fetchall()
-          conn.close()
-          for name, q in telemetry.DIAGNOSTIC_QUERIES.items():
-              telemetry.run_readonly_sql(q['sql'])
-          print('SQLite diagnostics verified OK')
+          fd, db_path = tempfile.mkstemp(suffix='.db')
+          os.close(fd)
+          try:
+              telemetry.init_db(db_path)
+              telemetry.log_event(module='underwriting_ml', endpoint='/predict', status='success', provider='xgboost', total_ms=250.0, predicted_pd=0.11, decision='APPROVED', db_path=db_path)
+              telemetry.log_event(module='rag', endpoint='/policy-query', status='error', provider='offline', total_ms=1200.0, grounding_score=0.45, hallucination_flag=True, error_message='test', db_path=db_path)
+              sql_text = pathlib.Path('sql/diagnostics.sql').read_text(encoding='utf-8')
+              conn = sqlite3.connect(f'file:{pathlib.Path(db_path).resolve().as_posix()}?mode=ro', uri=True)
+              for stmt in [s.strip() for s in sql_text.split(';') if s.strip()]:
+                  conn.execute(stmt).fetchall()
+              conn.close()
+              for name, q in telemetry.DIAGNOSTIC_QUERIES.items():
+                  telemetry.run_readonly_sql(q['sql'], db_path=db_path)
+              for bad in ['DELETE FROM audit_logs;', 'DROP TABLE audit_logs', 'SELECT 1; SELECT 2']:
+                  try:
+                      telemetry.run_readonly_sql(bad, db_path=db_path)
+                      raise AssertionError(f'Failed to block: {bad}')
+                  except ValueError:
+                      pass
+              print('SQLite diagnostics & guardrails verified OK')
+          finally:
+              for ext in ('', '-wal', '-shm'):
+                  p = db_path + ext
+                  if os.path.exists(p):
+                      os.remove(p)
           "
 
       - name: Verify ETL data quality checks

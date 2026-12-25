@@ -1,0 +1,22 @@
+[
+  {"query": "Minimum FICO score 660 and borrower credit criteria", "expected_doc_id": "LC_SEC_2009_PROSPECTUS", "period_filter": "All Periods"},
+  {"query": "Debt-to-income ratio limit excluding mortgage", "expected_doc_id": "LC_SEC_2009_PROSPECTUS", "period_filter": "All Periods"},
+  {"query": "Three-year vs five-year loan platform fees and borrower notes", "expected_doc_id": "LC_SEC_2009_PROSPECTUS", "period_filter": "Historical P2P Era (2007-2012)"},
+  {"query": "LendingClub member payment dependent notes credit risk", "expected_doc_id": "LC_SEC_2009_PROSPECTUS", "period_filter": "Historical P2P Era (2007-2012)"},
+  {"query": "Underwriting weaknesses and elevated losses in grades E F G", "expected_doc_id": "LC_SEC_2017_10K", "period_filter": "All Periods"},
+  {"query": "Historical delinquency and investor confidence 2016 2017", "expected_doc_id": "LC_SEC_2017_10K", "period_filter": "Credit Tightening Era (2016-2017)"},
+  {"query": "Origination volume decline and credit policy tightening", "expected_doc_id": "LC_SEC_2017_10K", "period_filter": "Credit Tightening Era (2016-2017)"},
+  {"query": "Charge-off timeline 120 days delinquency and third-party collections", "expected_doc_id": "LC_SEC_2019_CREDIT_POLICY", "period_filter": "All Periods"},
+  {"query": "Borrower bankruptcy notification and account servicing policy", "expected_doc_id": "LC_SEC_2019_CREDIT_POLICY", "period_filter": "Modern Institutional Era (2018-2020)"},
+  {"query": "Collection agency assignment and settlement authority", "expected_doc_id": "LC_SEC_2019_CREDIT_POLICY", "period_filter": "Modern Institutional Era (2018-2020)"},
+  {"query": "Hardship payment modification and delinquency extension rules", "expected_doc_id": "LC_SEC_2019_CREDIT_POLICY", "period_filter": "Modern Institutional Era (2018-2020)"},
+  {"query": "Radius Bank acquisition and marketplace bank retained loans", "expected_doc_id": "LC_SEC_2025_10K", "period_filter": "All Periods"},
+  {"query": "Digital bank charter deposits and net interest income", "expected_doc_id": "LC_SEC_2025_10K", "period_filter": "Digital Marketplace Bank Era (Post-Radius Bank Acquisition)"},
+  {"query": "Allowance for credit losses CECL balance sheet loans", "expected_doc_id": "LC_SEC_2025_10K", "period_filter": "Digital Marketplace Bank Era (Post-Radius Bank Acquisition)"},
+  {"query": "Structured certificates and marketplace investor funding mix", "expected_doc_id": "LC_SEC_2025_10K", "period_filter": "Digital Marketplace Bank Era (Post-Radius Bank Acquisition)"},
+  {"query": "Regulation B 12 CFR 1002.9 adverse action notice 30 days", "expected_doc_id": "REG_CFPB_ECOA_REGB", "period_filter": "All Periods"},
+  {"query": "Equal Credit Opportunity Act prohibited basis discrimination", "expected_doc_id": "REG_CFPB_ECOA_REGB", "period_filter": "Universal Regulatory Framework"},
+  {"query": "Specific and principal reasons required in credit denial statement", "expected_doc_id": "REG_CFPB_ECOA_REGB", "period_filter": "Universal Regulatory Framework"},
+  {"query": "Incomplete application notice requirements under Reg B", "expected_doc_id": "REG_CFPB_ECOA_REGB", "period_filter": "Universal Regulatory Framework"},
+  {"query": "Record retention period 25 months for consumer credit applications", "expected_doc_id": "REG_CFPB_ECOA_REGB", "period_filter": "Universal Regulatory Framework"}
+]

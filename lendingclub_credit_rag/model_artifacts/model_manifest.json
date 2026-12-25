@@ -1,0 +1,23 @@
+{
+  "active_model": "xgboost_v1",
+  "shadow_model": "scorecard_lr_v1",
+  "models": {
+    "xgboost_v1": {
+      "artifact_file": "xgb_credit_model.pkl",
+      "preprocessor_file": "preprocessor.pkl",
+      "family": "xgboost",
+      "feature_version": "v1_app_time_only",
+      "status": "active",
+      "description": "Calibrated gradient-boosted trees trained on 100k matured SEC LendingClub loans (zero post-origination leakage).",
+      "rollback_to": "scorecard_lr_v1"
+    },
+    "scorecard_lr_v1": {
+      "artifact_file": "scorecard_model.pkl",
+      "preprocessor_file": "preprocessor.pkl",
+      "family": "logistic_regression",
+      "feature_version": "v1_app_time_only",
+      "status": "shadow",
+      "description": "Balanced interpretable logistic-regression scorecard for glass-box odds auditing, shadow comparison, and instant rollback."
+    }
+  }
+}

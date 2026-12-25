@@ -1,4 +1,15 @@
 import { config } from "../config.js";
+import { CircuitBreaker } from "./circuitBreaker.js";
+
+const mlCircuitBreaker = new CircuitBreaker({
+  name: "ml_api",
+  failureThreshold: 3,
+  cooldownMs: 15000,
+});
+
+export function getCircuitBreakerStatus() {
+  return mlCircuitBreaker.snapshot();
+}
 
 function isGradioSpace(url) {
   return url.includes(".hf.space");
@@ -8,11 +19,13 @@ function normalizeBaseUrl(url) {
   return url.replace(/\/(api|ml)\/?$/, "").replace(/\/+$/, "");
 }
 
-async function callGradioEndpoint(endpointName, args = []) {
+async function callGradioEndpoint(endpointName, args = [], traceId = null) {
   const base = normalizeBaseUrl(config.mlApiUrl);
+  const headers = { "Content-Type": "application/json" };
+  if (traceId) headers["X-Request-ID"] = traceId;
   const startRes = await fetch(`${base}/gradio_api/call/${endpointName}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ data: args }),
     signal: AbortSignal.timeout(config.mlApiTimeoutMs),
   });
@@ -57,11 +70,13 @@ async function callGradioEndpoint(endpointName, args = []) {
   return typeof first === "string" ? JSON.parse(first) : first;
 }
 
-async function postJson(endpoint, body) {
+async function postJson(endpoint, body, traceId = null) {
   const url = `${config.mlApiUrl}${endpoint}`;
+  const headers = { "Content-Type": "application/json" };
+  if (traceId) headers["X-Request-ID"] = traceId;
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(config.mlApiTimeoutMs),
   });
@@ -90,7 +105,7 @@ export async function checkMlHealth() {
   return response.json();
 }
 
-export function predictCreditRisk(application) {
+export function predictCreditRisk(application, { traceId = null } = {}) {
   const payload = {
     loan_amnt: Number(application.loan_amnt),
     term: application.term,
@@ -109,20 +124,20 @@ export function predictCreditRisk(application) {
   };
 
   if (isGradioSpace(config.mlApiUrl)) {
-    return callGradioEndpoint("predict", [JSON.stringify(payload)]);
+    return mlCircuitBreaker.execute(() => callGradioEndpoint("predict", [JSON.stringify(payload)], traceId));
   }
-  return postJson("/predict", payload);
+  return mlCircuitBreaker.execute(() => postJson("/predict", payload, traceId));
 }
 
-export function queryPolicyRag({ query, period_filter = "All Periods", top_k = 4, provider = "offline", api_key = "" }) {
+export function queryPolicyRag({ query, period_filter = "All Periods", top_k = 4, provider = "offline", api_key = "", traceId = null }) {
   const payload = { query, period_filter, top_k, provider, api_key };
   if (isGradioSpace(config.mlApiUrl)) {
-    return callGradioEndpoint("policy_query", [JSON.stringify(payload)]);
+    return mlCircuitBreaker.execute(() => callGradioEndpoint("policy_query", [JSON.stringify(payload)], traceId));
   }
-  return postJson("/policy-query", payload);
+  return mlCircuitBreaker.execute(() => postJson("/policy-query", payload, traceId));
 }
 
-export function generateAdverseAction({ applicant_name, applicant_address, cra_name = "TransUnion LLC", fico_score, reasons }) {
+export function generateAdverseAction({ applicant_name, applicant_address, cra_name = "TransUnion LLC", fico_score, reasons, traceId = null }) {
   const payload = {
     applicant_name,
     applicant_address,
@@ -131,7 +146,7 @@ export function generateAdverseAction({ applicant_name, applicant_address, cra_n
     reasons: reasons.length ? reasons.slice(0, 4) : ["Credit profile did not meet underwriting threshold"],
   };
   if (isGradioSpace(config.mlApiUrl)) {
-    return callGradioEndpoint("adverse_action", [JSON.stringify(payload)]);
+    return mlCircuitBreaker.execute(() => callGradioEndpoint("adverse_action", [JSON.stringify(payload)], traceId));
   }
-  return postJson("/adverse-action", payload);
+  return mlCircuitBreaker.execute(() => postJson("/adverse-action", payload, traceId));
 }

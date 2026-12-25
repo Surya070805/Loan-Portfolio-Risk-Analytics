@@ -28,6 +28,7 @@
 - [API & CRM Endpoints](#api--crm-endpoints)
 - [Repository Structure](#repository-structure)
 - [Incident Runbook & SQL Triage](#incident-runbook--sql-triage)
+- [Production Hardening, Architecture & Product Docs](#production-hardening-architecture--product-docs)
 - [Quick Start (Run Locally or with Docker)](#quick-start-run-locally-or-with-docker)
 - [Testing & Verification](#testing--verification)
 
@@ -194,6 +195,20 @@ flowchart TD
 - **[docs/INCIDENT_RUNBOOK.md](docs/INCIDENT_RUNBOOK.md)** — Symptom-to-SQL triage playbook, 4 documented production incidents/fixes (`d858ada`, `6b47259`, `5c9aba0`, and `diagnostics.sql` path fix), and weekly telemetry snapshot.
 - **[sql/postgres_incident_triage.sql](sql/postgres_incident_triage.sql)** — 8 production PostgreSQL queries for webhook failures, stuck leads (`NEW`), daily p50/p95/p99 ML latency, RAG hallucinations, and single-lead end-to-end event tracing.
 - **[sql/diagnostics.sql](sql/diagnostics.sql)** — 5 SQLite diagnostic queries powering the live **SQL Diagnostics Explorer** inside the Streamlit **System Audit Logs** page.
+- **[sql/aiops_drift_and_alerts.sql](sql/aiops_drift_and_alerts.sql)** — 5 AIOps SQL queries for input/prediction drift, RAG latency/hallucination alerts, DLQ backlogs, and cross-service `trace_id` correlation.
+
+---
+
+## Production Hardening, Architecture & Product Docs
+
+| Pillar | What's Shipped | Doc / Code |
+|---|---|---|
+| **Security & RBAC / RLS** | HS256 JWT auth + `DEMO_MODE` role switcher, `403` RBAC guards, SSRF-hardened webhooks, PII-masked `v_leads_analyst` view & Postgres RLS | [003_rbac_and_rls.sql](crm_service/db/migrations/003_rbac_and_rls.sql), [auth.js](crm_service/src/middleware/auth.js), [urlGuard.js](crm_service/src/utils/urlGuard.js) |
+| **Reliability & Load Proof** | `X-Request-ID` trace propagation, `Idempotency-Key`, webhook exponential-backoff retries + DLQ replay, ML circuit breaker, live benchmark (`20/20` HTTP 200, `0%` err, `p50 517.8 ms`, `p95 3,993.7 ms`) | [webhookService.js](crm_service/src/services/webhookService.js), [circuitBreaker.js](crm_service/src/services/circuitBreaker.js), [load_test.mjs](scripts/load_test.mjs) |
+| **DataOps & Schema Safety** | Zero-dependency idempotent SQL migration runner (`npm run migrate`) + ETL validation & quarantine rules | [migrate.js](crm_service/src/db/migrate.js), [data_quality.py](etl/data_quality.py), [SCHEMA_EVOLUTION_PLAYBOOK.md](docs/SCHEMA_EVOLUTION_PLAYBOOK.md) |
+| **MLOps & Vector DB Strategy** | Swappable `ModelRegistry` (`xgboost_v1` active + `scorecard_lr_v1` shadow), `VectorStoreAdapter` (ChromaDB / `pgvector` / Pinecone), blue/green re-indexing | [model_registry.py](lendingclub_credit_rag/model_registry.py), [vector_store.py](lendingclub_credit_rag/vector_store.py), [VECTOR_DB_DECISION.md](docs/VECTOR_DB_DECISION.md) |
+| **3-Job CI Test Pyramid** | Python ML/API + 20-query Golden RAG `--strict` gate, Node.js CRM + real `postgres:16` integration & triage SQL validation, SQLite & ETL checks | [ci.yml](.github/workflows/ci.yml), [golden_eval_set.json](lendingclub_credit_rag/golden_eval_set.json), [integration.test.js](crm_service/test/integration.test.js) |
+| **System Design & Wedge** | Free-tier vs 50k loans/mo AWS/GCP cost & DR design + SMB NBFC/fintech product thesis | [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md), [PRODUCT_THESIS.md](docs/PRODUCT_THESIS.md) |
 
 ---
 
@@ -235,5 +250,7 @@ cd crm_service && npm test
 ```
 
 Latest verified checks:
-- `crm_service`: **4/4** tests passing (`node --test`).
+- `crm_service`: **12/12** unit tests passing (`node --test`; `integration.test.js` runs strictly in CI against `postgres:16`).
+- `etl/data_quality.py --self-test`: passed (`2` valid, `3` quarantined).
+- Live `/health` load test (`20` reqs, concurrency `5`): **20/20 HTTP 200 (`0%` error), `2.89 RPS`, `p50 517.8 ms`, `p95 3,993.7 ms`**.
 - Production `/health`: `postgresql: up (neondb)`, `ml_ready: true`, `rag_status: ready`, `chromadb_vectors: 2100`.

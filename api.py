@@ -1,13 +1,15 @@
 """FastAPI REST service exposing LendingClub Underwriting ML, Hybrid RAG, ECOA Notices & Telemetry."""
 import os
 import pickle
+import re
 import time
+import uuid
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import List, Literal, Optional
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from lendingclub_credit_rag import telemetry
@@ -21,6 +23,18 @@ app = FastAPI(
     version="1.0.0",
     description="REST API for leakage-free XGBoost PD underwriting, Hybrid SEC/CFPB Policy RAG, grounding audits, and SQLite telemetry.",
 )
+
+_TRACE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+@app.middleware("http")
+async def attach_trace_id(request: Request, call_next):
+    incoming = (request.headers.get("x-request-id") or "").strip()
+    trace_id = incoming if _TRACE_ID_RE.match(incoming) else str(uuid.uuid4())
+    request.state.trace_id = trace_id
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = trace_id
+    return response
 
 
 @lru_cache(maxsize=1)
@@ -96,7 +110,8 @@ def health_check():
 
 
 @app.post("/predict")
-def predict_default_risk(payload: LoanApplication):
+def predict_default_risk(payload: LoanApplication, request: Request):
+    trace_id = getattr(request.state, "trace_id", str(uuid.uuid4()))
     t_start = time.perf_counter()
     try:
         preprocessor, xgb_model = get_ml_artifacts()
@@ -119,6 +134,7 @@ def predict_default_risk(payload: LoanApplication):
 
         latency_ms = (time.perf_counter() - t_start) * 1000.0
         req_id = telemetry.log_event(
+            request_id=trace_id,
             module="underwriting_ml",
             endpoint="/predict",
             status="success",
@@ -130,6 +146,7 @@ def predict_default_risk(payload: LoanApplication):
         )
         return {
             "request_id": req_id,
+            "trace_id": trace_id,
             "predicted_pd": round(pd_prob, 4),
             "risk_grade": grade,
             "decision": decision,
@@ -139,6 +156,7 @@ def predict_default_risk(payload: LoanApplication):
     except Exception as exc:
         latency_ms = (time.perf_counter() - t_start) * 1000.0
         telemetry.log_event(
+            request_id=trace_id,
             module="underwriting_ml",
             endpoint="/predict",
             status="error",

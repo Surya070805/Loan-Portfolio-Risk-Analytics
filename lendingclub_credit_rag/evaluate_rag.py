@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -51,13 +52,22 @@ def run_evaluation():
         print(f"    OK: '{period_label}' -> {len(hits)} hits (doc={expected_doc_id})")
 
     # 4. Golden Retrieval Benchmark (Dense vs Hybrid RRF)
-    benchmark = [
-        ("Minimum FICO score 660 and borrower credit criteria", "LC_SEC_2009_PROSPECTUS"),
-        ("Underwriting weaknesses and elevated losses in grades E F G", "LC_SEC_2017_10K"),
-        ("Charge-off timeline 120 days delinquency and third-party collections", "LC_SEC_2019_CREDIT_POLICY"),
-        ("Radius Bank acquisition and marketplace bank retained loans", "LC_SEC_2025_10K"),
-        ("Regulation B 12 CFR 1002.9 adverse action notice 30 days", "REG_CFPB_ECOA_REGB"),
-    ]
+    strict_mode = "--strict" in sys.argv
+    golden_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golden_eval_set.json")
+    if strict_mode and os.path.exists(golden_path):
+        with open(golden_path, "r", encoding="utf-8") as gf:
+            golden_rows = json.load(gf)
+        benchmark = [(r["query"], r["expected_doc_id"], r.get("period_filter", "All Periods")) for r in golden_rows]
+        print(f"[4] Strict Golden Eval Gate ({len(benchmark)} queries from golden_eval_set.json):")
+    else:
+        benchmark = [
+            ("Minimum FICO score 660 and borrower credit criteria", "LC_SEC_2009_PROSPECTUS", "All Periods"),
+            ("Underwriting weaknesses and elevated losses in grades E F G", "LC_SEC_2017_10K", "All Periods"),
+            ("Charge-off timeline 120 days delinquency and third-party collections", "LC_SEC_2019_CREDIT_POLICY", "All Periods"),
+            ("Radius Bank acquisition and marketplace bank retained loans", "LC_SEC_2025_10K", "All Periods"),
+            ("Regulation B 12 CFR 1002.9 adverse action notice 30 days", "REG_CFPB_ECOA_REGB", "All Periods"),
+        ]
+        print("[4] Golden Retrieval, Grounding & Latency Evaluation (Top-4 Recall, MRR & Audit Log):")
 
     dense_hits_top4 = 0
     hybrid_hits_top4 = 0
@@ -69,12 +79,11 @@ def run_evaluation():
     os.close(tmp_db_fd)
 
     try:
-        print("[4] Golden Retrieval, Grounding & Latency Evaluation (Top-4 Recall, MRR & Audit Log):")
-        for query, expected_doc in benchmark:
-            dense_res = pipe.search_chroma(query, period_filter="All Periods", top_k=4)
+        for query, expected_doc, p_filter in benchmark:
+            dense_res = pipe.search_chroma(query, period_filter=p_filter, top_k=4)
             run = pipe.run_query(
                 query,
-                period_filter="All Periods",
+                period_filter=p_filter,
                 top_k=4,
                 provider="offline",
                 endpoint="evaluate_rag",
@@ -112,12 +121,17 @@ def run_evaluation():
             )
 
         n = len(benchmark)
+        recall_at_4 = hybrid_hits_top4 / n
+        mrr_at_4 = hybrid_mrr / n
         avg_grounding = sum(grounding_scores) / n
         avg_latency = sum(latencies_ms) / n
         print(f"    Dense Recall@4  : {dense_hits_top4}/{n} ({dense_hits_top4/n:.0%})")
-        print(f"    Hybrid Recall@4 : {hybrid_hits_top4}/{n} ({hybrid_hits_top4/n:.0%}) | MRR@4: {hybrid_mrr/n:.3f}")
+        print(f"    Hybrid Recall@4 : {hybrid_hits_top4}/{n} ({recall_at_4:.0%}) | MRR@4: {mrr_at_4:.3f}")
         print(f"    Avg Grounding   : {avg_grounding:.2%} | Avg Total Latency: {avg_latency:.1f}ms")
-        assert hybrid_hits_top4 == n, f"Hybrid Recall@4 was {hybrid_hits_top4}/{n}"
+        min_recall = 0.85 if strict_mode else 1.0
+        min_mrr = 0.65 if strict_mode else 0.0
+        assert recall_at_4 >= min_recall, f"Hybrid Recall@4 {recall_at_4:.2%} below threshold {min_recall:.0%}"
+        assert mrr_at_4 >= min_mrr, f"Hybrid MRR@4 {mrr_at_4:.3f} below threshold {min_mrr:.3f}"
 
         # Verify SQLite telemetry persisted all 5 benchmark runs
         summary = telemetry.get_metrics_summary(db_path=tmp_db_path)

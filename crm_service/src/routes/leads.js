@@ -1,11 +1,47 @@
+import crypto from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { validateBody } from "../middleware/validate.js";
+import { maskLeadPii, requireRole } from "../middleware/auth.js";
 import { generateAdverseAction, predictCreditRisk } from "../services/mlClient.js";
 import { dispatchWebhookEvent } from "../services/webhookService.js";
 
 const router = Router();
+
+function hashPayload(payload) {
+  return crypto.createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+}
+
+async function lookupIdempotencyKey(key) {
+  try {
+    const res = await pool.query(
+      `SELECT request_hash, response_status, response_body
+       FROM idempotency_keys
+       WHERE idempotency_key = $1 AND expires_at > NOW()`,
+      [key]
+    );
+    return res.rows[0] || null;
+  } catch (err) {
+    // Graceful fallback before migration 001 is applied to an existing DB
+    if (err?.code === "42P01") return null;
+    throw err;
+  }
+}
+
+async function saveIdempotencyKey(key, endpoint, requestHash, status, body, traceId) {
+  try {
+    await pool.query(
+      `INSERT INTO idempotency_keys (idempotency_key, endpoint, request_hash, response_status, response_body, trace_id)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+       ON CONFLICT (idempotency_key) DO NOTHING`,
+      [key, endpoint, requestHash, status, JSON.stringify(body), traceId || null]
+    );
+  } catch (err) {
+    if (err?.code === "42P01") return;
+    throw err;
+  }
+}
 
 const ALLOWED_STAGES = [
   "NEW",
@@ -61,16 +97,17 @@ function decisionToStage(decision = "") {
   return "MANUAL_REVIEW";
 }
 
-async function recordEvent(leadId, eventType, message, actor = "system", metadata = {}) {
+async function recordEvent(leadId, eventType, message, actor = "system", metadata = {}, traceId = null) {
+  const enrichedMeta = traceId ? { ...metadata, trace_id: traceId } : metadata;
   await pool.query(
     `INSERT INTO lead_events (lead_id, event_type, actor, message, metadata)
      VALUES ($1, $2, $3, $4, $5::jsonb)`,
-    [leadId, eventType, actor, message, JSON.stringify(metadata)]
+    [leadId, eventType, actor, message, JSON.stringify(enrichedMeta)]
   );
 }
 
-async function scoreLeadById(lead, actor = "ml_engine") {
-  const mlResult = await predictCreditRisk(lead);
+async function scoreLeadById(lead, actor = "ml_engine", traceId = null) {
+  const mlResult = await predictCreditRisk(lead, { traceId });
   const nextStage = decisionToStage(mlResult.decision);
   let ecoaNoticeText = lead.ecoa_notice_text || null;
 
@@ -81,6 +118,7 @@ async function scoreLeadById(lead, actor = "ml_engine") {
         applicant_address: lead.applicant_address || "Not provided",
         fico_score: lead.fico_score,
         reasons: mlResult.risk_factors || [],
+        traceId,
       });
       ecoaNoticeText = ecoa.notice_text;
     } catch {
@@ -121,11 +159,12 @@ async function scoreLeadById(lead, actor = "ml_engine") {
     "ML_SCORED",
     `Scored ${mlResult.risk_grade} (PD ${(mlResult.predicted_pd * 100).toFixed(1)}%) → ${mlResult.decision}`,
     actor,
-    { predicted_pd: mlResult.predicted_pd, risk_grade: mlResult.risk_grade, latency_ms: mlResult.latency_ms }
+    { predicted_pd: mlResult.predicted_pd, risk_grade: mlResult.risk_grade, latency_ms: mlResult.latency_ms },
+    traceId
   );
 
   if (nextStage === "DECLINED" && ecoaNoticeText) {
-    await recordEvent(lead.id, "ECOA_GENERATED", "Auto-generated CFPB Reg B adverse action notice.", "compliance_bot");
+    await recordEvent(lead.id, "ECOA_GENERATED", "Auto-generated CFPB Reg B adverse action notice.", "compliance_bot", {}, traceId);
   }
 
   // Non-blocking signed webhook dispatch
@@ -136,6 +175,7 @@ async function scoreLeadById(lead, actor = "ml_engine") {
     risk_grade: scoredLead.risk_grade,
     predicted_pd: Number(scoredLead.predicted_pd),
     decision: scoredLead.decision,
+    trace_id: traceId,
   }).catch(() => {});
 
   if (nextStage === "DECLINED") {
@@ -144,6 +184,7 @@ async function scoreLeadById(lead, actor = "ml_engine") {
       full_name: scoredLead.full_name,
       risk_grade: scoredLead.risk_grade,
       risk_factors: scoredLead.risk_factors,
+      trace_id: traceId,
     }).catch(() => {});
   }
 
@@ -186,12 +227,18 @@ router.get("/stats", async (_req, res, next) => {
   }
 });
 
-// List leads with filters
-router.get("/", async (req, res, next) => {
+// List leads with filters + role-based row scoping & PII masking
+router.get("/", requireRole("admin", "risk_manager", "junior_analyst", "auditor"), async (req, res, next) => {
   try {
     const { stage, risk_grade, search, limit = "50", offset = "0" } = req.query;
     const conditions = [];
     const params = [];
+
+    // Mirror Postgres RLS policy in app layer for least-privilege visibility
+    if (req.user.role === "junior_analyst") {
+      params.push(req.user.agent);
+      conditions.push(`assigned_agent = $${params.length}`);
+    }
 
     if (stage && ALLOWED_STAGES.includes(String(stage).toUpperCase())) {
       params.push(String(stage).toUpperCase());
@@ -216,16 +263,41 @@ router.get("/", async (req, res, next) => {
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params
     );
-    res.json({ count: result.rows.length, leads: result.rows });
+    const leads =
+      req.user.role === "junior_analyst"
+        ? result.rows.map(maskLeadPii)
+        : result.rows;
+    res.json({
+      count: leads.length,
+      role_scope: req.user.role,
+      leads,
+    });
   } catch (err) {
     next(err);
   }
 });
 
 // Create a new lead & optionally auto-score via Python FastAPI
-router.post("/", validateBody(createLeadSchema), async (req, res, next) => {
+router.post("/", requireRole("admin", "risk_manager", "junior_analyst"), validateBody(createLeadSchema), async (req, res, next) => {
   try {
     const data = req.validatedBody;
+    const idempotencyKey = req.get("idempotency-key")?.trim() || null;
+    const requestHash = idempotencyKey ? hashPayload(data) : null;
+
+    if (idempotencyKey) {
+      const existing = await lookupIdempotencyKey(idempotencyKey);
+      if (existing) {
+        if (existing.request_hash !== requestHash) {
+          return res.status(409).json({
+            error: "Idempotency-Key reused with different request payload",
+            trace_id: req.traceId,
+          });
+        }
+        res.setHeader("Idempotency-Replayed", "true");
+        return res.status(existing.response_status).json(existing.response_body);
+      }
+    }
+
     const insert = await pool.query(
       `INSERT INTO loan_leads (
         full_name, phone, email, applicant_address, assigned_agent,
@@ -266,20 +338,32 @@ router.post("/", validateBody(createLeadSchema), async (req, res, next) => {
       lead.id,
       "LEAD_CREATED",
       `New loan application for $${Number(lead.loan_amnt).toLocaleString()} (${lead.purpose})`,
-      "crm_intake"
+      "crm_intake",
+      {},
+      req.traceId
     );
 
     let scoringWarning = null;
     if (data.auto_score) {
       try {
-        lead = await scoreLeadById(lead, "xgboost_fastapi");
+        lead = await scoreLeadById(lead, "xgboost_fastapi", req.traceId);
       } catch (err) {
         scoringWarning = `Lead saved, but ML scoring failed: ${err.message}`;
-        await recordEvent(lead.id, "ML_SCORE_FAILED", scoringWarning, "system");
+        await recordEvent(lead.id, "ML_SCORE_FAILED", scoringWarning, "system", {}, req.traceId);
       }
     }
 
-    res.status(201).json({ lead, ...(scoringWarning && { warning: scoringWarning }) });
+    const responseBody = {
+      lead,
+      trace_id: req.traceId,
+      ...(scoringWarning && { warning: scoringWarning }),
+    };
+
+    if (idempotencyKey) {
+      await saveIdempotencyKey(idempotencyKey, "POST /api/leads", requestHash, 201, responseBody, req.traceId);
+    }
+
+    return res.status(201).json(responseBody);
   } catch (err) {
     next(err);
   }
@@ -305,8 +389,8 @@ router.get("/:id", async (req, res, next) => {
   }
 });
 
-// Transition CRM stage or reassign agent
-router.patch("/:id/stage", validateBody(updateStageSchema), async (req, res, next) => {
+// Transition CRM stage or reassign agent (restricted to admin / risk_manager)
+router.patch("/:id/stage", requireRole("admin", "risk_manager"), validateBody(updateStageSchema), async (req, res, next) => {
   try {
     const { stage, assigned_agent, actor, note } = req.validatedBody;
     const currentRes = await pool.query(`SELECT * FROM loan_leads WHERE id = $1`, [req.params.id]);
@@ -328,11 +412,11 @@ router.patch("/:id/stage", validateBody(updateStageSchema), async (req, res, nex
     const msg = note
       ? `Stage changed ${previousStage} → ${stage}: ${note}`
       : `Stage changed ${previousStage} → ${stage}`;
-    await recordEvent(req.params.id, "STAGE_CHANGED", msg, actor, {
+    await recordEvent(req.params.id, "STAGE_CHANGED", msg, req.user?.id || actor, {
       from: previousStage,
       to: stage,
       assigned_agent: updatedRes.rows[0].assigned_agent,
-    });
+    }, req.traceId);
 
     dispatchWebhookEvent("lead.stage_changed", {
       lead_id: req.params.id,

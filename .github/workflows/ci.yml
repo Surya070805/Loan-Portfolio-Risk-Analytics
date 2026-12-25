@@ -7,7 +7,8 @@ on:
     branches: [ main ]
 
 jobs:
-  verify:
+  python-ml-rag:
+    name: Python ML, API & Golden RAG Gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,3 +29,75 @@ jobs:
 
       - name: Run FastAPI Integration & Telemetry Tests
         run: python tests/test_api.py
+
+      - name: Run Golden RAG Regression Eval Gate (strict thresholds)
+        run: python lendingclub_credit_rag/evaluate_rag.py --strict
+
+  node-crm-postgres:
+    name: Node.js CRM, Postgres 16 Integration & Triage SQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lendingclub_crm
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/lendingclub_crm
+      PG_INTEGRATION: "1"
+      DEMO_MODE: "true"
+      ALLOW_HTTP_WEBHOOKS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: crm_service/package-lock.json
+
+      - name: Install CRM dependencies
+        working-directory: crm_service
+        run: npm ci
+
+      - name: Run CRM unit + Postgres integration + triage SQL tests
+        working-directory: crm_service
+        run: npm test
+
+  sql-sqlite-lint:
+    name: SQLite Diagnostics & ETL Data Quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify SQLite diagnostics.sql & read-only guardrails
+        run: |
+          python -c "
+          import sqlite3, pathlib
+          from lendingclub_credit_rag import telemetry
+          sql_text = pathlib.Path('sql/diagnostics.sql').read_text(encoding='utf-8')
+          conn = sqlite3.connect('file:lendingclub_credit_rag/telemetry.db?mode=ro', uri=True)
+          for stmt in [s.strip() for s in sql_text.split(';') if s.strip()]:
+              conn.execute(stmt).fetchall()
+          conn.close()
+          for name, q in telemetry.DIAGNOSTIC_QUERIES.items():
+              telemetry.run_readonly_sql(q['sql'])
+          print('SQLite diagnostics verified OK')
+          "
+
+      - name: Verify ETL data quality checks
+        run: python etl/data_quality.py --self-test

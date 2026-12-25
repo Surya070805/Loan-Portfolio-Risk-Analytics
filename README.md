@@ -1,5 +1,7 @@
 # LendingClub Credit Intelligence & Underwriting Platform
 
+[![Credit Intelligence Platform CI](https://github.com/Surya070805/Loan-Portfolio-Risk-Analytics/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Surya070805/Loan-Portfolio-Risk-Analytics/actions/workflows/ci.yml)
+
 > End-to-end **Polyglot Production Platform** combining **Data Engineering**, **Enterprise BI (Power BI / Fabric)**, **Leakage-Free Credit Risk ML**, **Hybrid Regulatory RAG**, and a **Node.js + PostgreSQL Underwriting CRM** across **2,260,668 SEC LendingClub loans ($34.00B)**.
 
 ---

@@ -109,6 +109,49 @@ test(
       });
       assert.equal(rAudWrite.status, 403);
 
+      // Exercise the score, queue, and resolution paths with controlled model decisions.
+      const originalFetch = globalThis.fetch;
+      const fakeScorer = test.mock.method(globalThis, "fetch", (url, options) => {
+        if (!String(url).endsWith("/predict")) return originalFetch(url, options);
+        return Promise.resolve(Response.json({
+          request_id: "review-test-score",
+          decision: "APPROVED (Prime Auto-Approval)",
+          predicted_pd: 0.08,
+          risk_grade: "Grade A",
+          comparison: {
+            policy_version: "underwriting-v1",
+            champion: { version: "xgboost_v1", stage: "APPROVED", score: 0.08 },
+            challenger: { version: "review_logistic_v1", stage: "DECLINED", score: 0.40 },
+          },
+        }));
+      });
+      try {
+        const leadUrl = `${base}/api/leads/${b1.lead.id}`;
+        const jsonHeaders = { Authorization: `Bearer ${managerToken}`, "Content-Type": "application/json" };
+        const scoreResponse = await fetch(`${leadUrl}/rescore`, { method: "POST", headers: jsonHeaders });
+        assert.equal(scoreResponse.status, 200);
+        assert.equal((await scoreResponse.json()).lead.stage, "MANUAL_REVIEW");
+        const queueResponse = await fetch(`${base}/api/leads?stage=MANUAL_REVIEW`, { headers: jsonHeaders });
+        const entry = (await queueResponse.json()).leads.find((item) => item.id === b1.lead.id);
+        assert.equal(entry.review_context.review_reason, "model_disagreement");
+        assert.equal(entry.review_context.comparison.challenger.stage, "DECLINED");
+
+        const resolve = (scoring_request) => fetch(`${leadUrl}/review`, {
+          method: "POST", headers: jsonHeaders, body: JSON.stringify({
+            stage: "APPROVED", finding: "evidence_resolved", note: "Verified income", scoring_request,
+          }),
+        });
+        assert.equal((await resolve("stale-score")).status, 409);
+        assert.equal((await resolve(entry.ml_request_id)).status, 200);
+        assert.equal((await resolve(entry.ml_request_id)).status, 409);
+        const timeline = await (await fetch(leadUrl, { headers: jsonHeaders })).json();
+        const review = timeline.events.find((event) => event.event_type === "REVIEW_COMPLETED");
+        assert.equal(review.metadata.finding, "evidence_resolved");
+        assert.equal(review.actor, "mgr-1");
+      } finally {
+        fakeScorer.mock.restore();
+      }
+
       // 5. All 8 queries in sql/postgres_incident_triage.sql execute cleanly on real Postgres
       const triagePath = path.join(__dirname, "..", "..", "sql", "postgres_incident_triage.sql");
       const triageSql = await fs.readFile(triagePath, "utf8");

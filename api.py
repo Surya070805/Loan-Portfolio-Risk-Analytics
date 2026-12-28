@@ -1,19 +1,29 @@
 """FastAPI REST service exposing LendingClub Underwriting ML, Hybrid RAG, ECOA Notices & Telemetry."""
 import os
+import hashlib
+import json
+import logging
 import pickle
 import re
 import time
 import uuid
 from datetime import datetime, timezone
 from functools import lru_cache
-from typing import List, Literal, Optional
+from typing import TYPE_CHECKING, List, Literal, Optional
 
 import pandas as pd
+import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from scipy.special import expit
 
 from lendingclub_credit_rag import telemetry
-from lendingclub_credit_rag.llm_pipeline import CreditPolicyLLMPipeline
+from lendingclub_credit_rag.review_policy import (
+    POLICY_VERSION, classify_decision as _classify_decision, decision_stage,
+)
+
+if TYPE_CHECKING:
+    from lendingclub_credit_rag.llm_pipeline import CreditPolicyLLMPipeline
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(BASE_DIR, "lendingclub_credit_rag", "model_artifacts")
@@ -47,7 +57,9 @@ def get_ml_artifacts():
 
 
 @lru_cache(maxsize=1)
-def get_rag_pipeline() -> CreditPolicyLLMPipeline:
+def get_rag_pipeline() -> "CreditPolicyLLMPipeline":
+    from lendingclub_credit_rag.llm_pipeline import CreditPolicyLLMPipeline
+
     return CreditPolicyLLMPipeline()
 
 
@@ -68,6 +80,25 @@ class LoanApplication(BaseModel):
     total_acc: int = Field(default=18, ge=1, le=200, examples=[18])
 
 
+class IntakeApplication(BaseModel):
+    channel: Literal["DIRECT_CUSTOMER", "BROKER_PARTNER"]
+    loan_amnt: float = Field(ge=1000, le=40000)
+    term: Literal[36, 60]
+    purpose: Literal["debt_consolidation", "credit_card", "home_improvement", "major_purchase", "small_business"]
+    annual_inc: float = Field(gt=0)
+    emp_length: str
+    home_ownership: Literal["RENT", "MORTGAGE", "OWN"]
+    dti: float = Field(ge=0, le=100)
+    fico_range_low: int = Field(ge=300, le=850)
+    delinq_2yrs: int = Field(ge=0, le=100)
+    inq_last_6mths: int = Field(ge=0, le=100)
+    open_acc: int = Field(ge=0, le=200)
+    pub_rec: int = Field(ge=0, le=100)
+    revol_bal: float = Field(ge=0)
+    revol_util: float = Field(ge=0, le=200)
+    total_acc: int = Field(ge=1, le=200)
+
+
 class PolicyQueryRequest(BaseModel):
     query: str = Field(min_length=3, examples=["What was the minimum FICO score required for loan approval?"])
     period_filter: str = Field(default="All Periods", examples=["All Periods"])
@@ -84,16 +115,50 @@ class AdverseActionRequest(BaseModel):
     reasons: List[str] = Field(min_length=1, max_length=4, examples=[["Debt-to-income ratio exceeds 35%"]])
 
 
-def _classify_decision(pd_prob: float, fico_score: float, dti: float):
-    if pd_prob < 0.12 and fico_score >= 680 and dti <= 25:
-        return "Grade A", "APPROVED (Prime Auto-Approval)"
-    if pd_prob < 0.18 and fico_score >= 640 and dti <= 35:
-        return "Grade B", "APPROVED (Standard Underwrite)"
-    if pd_prob < 0.24 and fico_score >= 620 and dti <= 40:
-        return "Grade C", "APPROVED (Higher Risk Premium)"
-    if pd_prob < 0.32:
-        return "Grade D / E", "MANUAL REVIEW (Strict Verification Required)"
-    return "Grade F / G", "DECLINED (Adverse Action Notice Required)"
+@lru_cache(maxsize=1)
+def get_review_challenger():
+    with open(os.path.join(MODEL_DIR, "review_logistic.json"), encoding="utf-8") as stream:
+        artifact = json.load(stream)
+    with open(os.path.join(MODEL_DIR, "preprocessor.pkl"), "rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if digest != artifact["preprocessor_sha256"]:
+        raise ValueError("Review challenger requires the preprocessor used at training")
+    return artifact
+
+
+def logistic_probability(transformed):
+    model = get_review_challenger()
+    probability = float(expit(np.asarray(transformed)[0] @ model["coefficients"] + model["intercept"]))
+    return model["version"], probability
+
+
+@app.post("/score")
+def score_intake(payload: IntakeApplication):
+    """Stage 1 scoring contract with logistic regression as the intake champion."""
+    features = payload.model_dump(exclude={"channel", "fico_range_low", "inq_last_6mths", "open_acc", "pub_rec"})
+    features.update(
+        term=f" {payload.term} months",
+        fico_score=payload.fico_range_low,
+        verification_status="Not Verified",
+    )
+    preprocessor, xgb_model = get_ml_artifacts()
+    transformed = preprocessor.transform(pd.DataFrame([features]))
+    _, lr_score = logistic_probability(transformed)
+    xgb_score = float(xgb_model.predict_proba(transformed)[0, 1])
+    lr_stage = decision_stage(_classify_decision(lr_score, payload.fico_range_low, payload.dti)[1])
+    xgb_stage = decision_stage(_classify_decision(xgb_score, payload.fico_range_low, payload.dti)[1])
+    swap = "NO_SWAP"
+    if lr_stage != xgb_stage:
+        if xgb_stage == "APPROVED":
+            swap = "SWAP_IN"
+        elif lr_stage == "APPROVED":
+            swap = "SWAP_OUT"
+        else:
+            swap = "OTHER_DISAGREEMENT"
+    route = "MANUAL_REVIEW"
+    if swap == "NO_SWAP":
+        route = {"APPROVED": "AUTO_APPROVE", "DECLINED": "AUTO_REJECT"}.get(lr_stage, route)
+    return {"lr_score": lr_score, "xgb_score": xgb_score, "swap_type": swap, "routing_decision": route}
 
 
 @app.get("/health")
@@ -119,6 +184,25 @@ def predict_default_risk(payload: LoanApplication, request: Request):
         X_trans = preprocessor.transform(df)
         pd_prob = float(xgb_model.predict_proba(X_trans)[0, 1])
         grade, decision = _classify_decision(pd_prob, payload.fico_score, payload.dti)
+        comparison = {
+            "policy_version": POLICY_VERSION,
+            "champion": {
+                "version": "xgboost_v1",
+                "score": pd_prob,
+                "stage": decision_stage(decision),
+            },
+            "challenger": None,
+        }
+        try:
+            challenger_version, challenger_score = logistic_probability(X_trans)
+            _, challenger_decision = _classify_decision(challenger_score, payload.fico_score, payload.dti)
+            comparison["challenger"] = {
+                "version": challenger_version,
+                "score": challenger_score,
+                "stage": decision_stage(challenger_decision),
+            }
+        except Exception:
+            logging.getLogger(__name__).exception("Underwriting challenger unavailable")
 
         risk_factors = []
         if payload.dti > 30:
@@ -150,6 +234,7 @@ def predict_default_risk(payload: LoanApplication, request: Request):
             "predicted_pd": round(pd_prob, 4),
             "risk_grade": grade,
             "decision": decision,
+            "comparison": comparison,
             "risk_factors": risk_factors,
             "latency_ms": round(latency_ms, 2),
         }

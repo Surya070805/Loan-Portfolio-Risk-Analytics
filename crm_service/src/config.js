@@ -9,6 +9,8 @@ export const config = {
     "postgres://postgres:postgres@localhost:5432/lendingclub_crm",
   mlApiUrl: (process.env.ML_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, ""),
   mlApiTimeoutMs: Number(process.env.ML_API_TIMEOUT_MS || 15000),
+  hfApiUrl: (process.env.HF_API_URL || process.env.ML_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, ""),
+  hfToken: process.env.HF_TOKEN || "",
   webhookSecret: process.env.WEBHOOK_SECRET || "dev-webhook-secret",
   allowHttpWebhooks:
     process.env.ALLOW_HTTP_WEBHOOKS === "true" ||

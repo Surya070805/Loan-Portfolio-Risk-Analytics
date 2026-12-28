@@ -19,15 +19,17 @@ function normalizeBaseUrl(url) {
   return url.replace(/\/(api|ml)\/?$/, "").replace(/\/+$/, "");
 }
 
-async function callGradioEndpoint(endpointName, args = [], traceId = null) {
-  const base = normalizeBaseUrl(config.mlApiUrl);
+export async function callGradioEndpoint(endpointName, args = [], traceId = null, options = {}) {
+  const base = normalizeBaseUrl(options.url || config.mlApiUrl);
   const headers = { "Content-Type": "application/json" };
   if (traceId) headers["X-Request-ID"] = traceId;
+  if (options.token) headers.Authorization = `Bearer ${options.token}`;
   const startRes = await fetch(`${base}/gradio_api/call/${endpointName}`, {
     method: "POST",
     headers,
     body: JSON.stringify({ data: args }),
-    signal: AbortSignal.timeout(config.mlApiTimeoutMs),
+    signal: options.signal || AbortSignal.timeout(config.mlApiTimeoutMs),
+    redirect: "error",
   });
 
   if (!startRes.ok) {
@@ -45,7 +47,9 @@ async function callGradioEndpoint(endpointName, args = [], traceId = null) {
   }
 
   const sseRes = await fetch(`${base}/gradio_api/call/${endpointName}/${event_id}`, {
-    signal: AbortSignal.timeout(config.mlApiTimeoutMs),
+    headers,
+    signal: options.signal || AbortSignal.timeout(config.mlApiTimeoutMs),
+    redirect: "error",
   });
   if (!sseRes.ok) {
     const err = new Error(`Gradio ${endpointName} stream failed (${sseRes.status})`);

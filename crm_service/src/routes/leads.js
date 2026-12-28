@@ -90,6 +90,13 @@ const addNoteSchema = z.object({
   message: z.string().min(1).max(1000),
 });
 
+const resolveReviewSchema = z.object({
+  stage: z.enum(["APPROVED", "DECLINED", "CLOSED"]),
+  finding: z.enum(["decision_corrected", "evidence_resolved", "no_material_finding"]),
+  note: z.string().trim().min(1).max(500),
+  scoring_request: z.string().max(128).nullable(),
+});
+
 function decisionToStage(decision = "") {
   const upper = decision.toUpperCase();
   if (upper.startsWith("APPROVED")) return "APPROVED";
@@ -108,8 +115,16 @@ async function recordEvent(leadId, eventType, message, actor = "system", metadat
 
 async function scoreLeadById(lead, actor = "ml_engine", traceId = null) {
   const mlResult = await predictCreditRisk(lead, { traceId });
-  const nextStage = decisionToStage(mlResult.decision);
-  let ecoaNoticeText = lead.ecoa_notice_text || null;
+  const championStage = decisionToStage(mlResult.decision);
+  const comparison = mlResult.comparison;
+  const challengerStage = comparison?.challenger?.stage;
+  const disagreement = ["APPROVED", "MANUAL_REVIEW", "DECLINED"].includes(challengerStage)
+    && challengerStage !== championStage;
+  const nextStage = disagreement ? "MANUAL_REVIEW" : championStage;
+  const decision = disagreement ? "MANUAL REVIEW (Model disagreement)" : mlResult.decision;
+  const reviewReason = disagreement ? "model_disagreement"
+    : nextStage === "MANUAL_REVIEW" ? "underwriting_policy" : null;
+  let ecoaNoticeText = null;
 
   if (nextStage === "DECLINED") {
     try {
@@ -127,7 +142,8 @@ async function scoreLeadById(lead, actor = "ml_engine", traceId = null) {
   }
 
   const updated = await pool.query(
-    `UPDATE loan_leads
+    `WITH scored AS (
+     UPDATE loan_leads
      SET predicted_pd = $1,
          risk_grade = $2,
          decision = $3,
@@ -139,29 +155,41 @@ async function scoreLeadById(lead, actor = "ml_engine", traceId = null) {
          scored_at = NOW(),
          updated_at = NOW()
      WHERE id = $9
-     RETURNING *`,
+     AND stage = $10 AND ml_request_id IS NOT DISTINCT FROM $11::text
+     RETURNING *
+    ), event AS (
+      INSERT INTO lead_events (lead_id, event_type, actor, message, metadata)
+      SELECT id, 'ML_SCORED', $12, $13, $14::jsonb FROM scored
+    )
+    SELECT * FROM scored`,
     [
       mlResult.predicted_pd,
       mlResult.risk_grade,
-      mlResult.decision,
+      decision,
       JSON.stringify(mlResult.risk_factors || []),
       mlResult.request_id || null,
       mlResult.latency_ms || null,
       nextStage,
       ecoaNoticeText,
       lead.id,
+      lead.stage,
+      lead.ml_request_id ?? null,
+      actor,
+      `Scored ${mlResult.risk_grade} (PD ${(mlResult.predicted_pd * 100).toFixed(1)}%) → ${decision}`,
+      JSON.stringify({
+        predicted_pd: mlResult.predicted_pd, risk_grade: mlResult.risk_grade,
+        latency_ms: mlResult.latency_ms, comparison, review_reason: reviewReason,
+        trace_id: traceId,
+      }),
     ]
   );
 
   const scoredLead = updated.rows[0];
-  await recordEvent(
-    lead.id,
-    "ML_SCORED",
-    `Scored ${mlResult.risk_grade} (PD ${(mlResult.predicted_pd * 100).toFixed(1)}%) → ${mlResult.decision}`,
-    actor,
-    { predicted_pd: mlResult.predicted_pd, risk_grade: mlResult.risk_grade, latency_ms: mlResult.latency_ms },
-    traceId
-  );
+  if (!scoredLead) {
+    const error = new Error("Lead changed during scoring. Reload it before rescoring.");
+    error.statusCode = 409;
+    throw error;
+  }
 
   if (nextStage === "DECLINED" && ecoaNoticeText) {
     await recordEvent(lead.id, "ECOA_GENERATED", "Auto-generated CFPB Reg B adverse action notice.", "compliance_bot", {}, traceId);
@@ -258,8 +286,14 @@ router.get("/", requireRole("admin", "risk_manager", "junior_analyst", "auditor"
     params.push(Math.max(Number(offset) || 0, 0));
 
     const result = await pool.query(
-      `SELECT * FROM loan_leads ${where}
-       ORDER BY created_at DESC
+      `SELECT loan_leads.*, CASE WHEN stage = 'MANUAL_REVIEW' THEN (
+         SELECT metadata FROM lead_events
+         WHERE lead_id = loan_leads.id AND event_type = 'ML_SCORED'
+         ORDER BY id DESC LIMIT 1
+       ) END AS review_context
+       FROM loan_leads ${where}
+       ORDER BY ${String(stage).toUpperCase() === "MANUAL_REVIEW"
+         ? "COALESCE(scored_at, created_at) ASC, id ASC" : "created_at DESC, id DESC"}
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params
     );
@@ -274,6 +308,35 @@ router.get("/", requireRole("admin", "risk_manager", "junior_analyst", "auditor"
     });
   } catch (err) {
     next(err);
+  }
+});
+
+// Resolve a specific queue entry and record structured analyst feedback atomically.
+router.post("/:id/review", requireRole("admin", "risk_manager"), validateBody(resolveReviewSchema), async (req, res, next) => {
+  try {
+    const { stage, finding, note, scoring_request } = req.validatedBody;
+    const result = await pool.query(
+      `WITH reviewed AS (
+         UPDATE loan_leads SET stage = $1, ecoa_notice_text = NULL, updated_at = NOW()
+         WHERE id = $2 AND stage = 'MANUAL_REVIEW' AND ml_request_id IS NOT DISTINCT FROM $3::text
+         RETURNING *
+       ), event AS (
+         INSERT INTO lead_events (lead_id, event_type, actor, message, metadata)
+         SELECT id, 'REVIEW_COMPLETED', $4, $5, $6::jsonb FROM reviewed
+       )
+       SELECT * FROM reviewed`,
+      [stage, req.params.id, scoring_request, req.user.id, note, JSON.stringify({
+        from: "MANUAL_REVIEW", to: stage, finding, scoring_request, trace_id: req.traceId,
+      })]
+    );
+    const lead = result.rows[0];
+    if (!lead) return res.status(409).json({ error: "Review is no longer current. Refresh the queue." });
+    dispatchWebhookEvent("lead.stage_changed", {
+      lead_id: lead.id, full_name: lead.full_name, from: "MANUAL_REVIEW", to: stage, actor: req.user.id,
+    }).catch(() => {});
+    return res.json({ lead });
+  } catch (err) {
+    return next(err);
   }
 });
 
@@ -455,7 +518,7 @@ router.post("/:id/rescore", async (req, res, next) => {
     if (!leadRes.rows.length) {
       return res.status(404).json({ error: "Lead not found" });
     }
-    const scored = await scoreLeadById(leadRes.rows[0], "manual_rescore");
+    const scored = await scoreLeadById(leadRes.rows[0], "manual_rescore", req.traceId);
     return res.json({ lead: scored });
   } catch (err) {
     return next(err);

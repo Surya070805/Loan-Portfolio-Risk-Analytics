@@ -16,8 +16,11 @@ export const pool = new Pool({
 
 export async function initSchema() {
   const schemaPath = path.join(__dirname, "..", "db", "schema.sql");
-  const sql = await fs.readFile(schemaPath, "utf8");
-  await pool.query(sql);
+  const [base, intake] = await Promise.all([
+    fs.readFile(schemaPath, "utf8"),
+    fs.readFile(path.join(__dirname, "..", "db", "migrations", "004_stage0_intake.sql"), "utf8"),
+  ]);
+  await pool.query(base + "\n" + intake);
 }
 
 export async function checkDbHealth() {

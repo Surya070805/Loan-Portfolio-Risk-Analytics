@@ -27,6 +27,11 @@ page = st.navigation(
             icon=":material/gavel:",
         ),
         st.Page(
+            "app_pages/intake_review.py",
+            title="Intake Review",
+            icon=":material/fact_check:",
+        ),
+        st.Page(
             "app_pages/policy_lookup.py",
             title="Policy Lookup (RAG)",
             icon=":material/policy:",

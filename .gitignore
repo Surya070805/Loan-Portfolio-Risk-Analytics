@@ -1,5 +1,6 @@
 # Large raw & local Gold data layers (stored in MinIO / Fabric OneLake)
 *.csv
+!crm_service/public/intake-sample.csv
 *.tsv
 gold/
 gold_historical_2007_2014/
@@ -37,3 +38,4 @@ Thumbs.db
 *.tmp
 *.log
 .neon
+.mlflow-local/

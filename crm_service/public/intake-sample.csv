@@ -1,0 +1,3 @@
+loan_amnt,term,purpose,annual_inc,emp_length,home_ownership,dti,fico_range_low,delinq_2yrs,inq_last_6mths,open_acc,pub_rec,revol_bal,revol_util,total_acc
+12000,36,debt_consolidation,130000,5 years,RENT,10.5,785,0,1,9,0,12000,12,20
+8000,36,debt_consolidation,113000,2 years,MORTGAGE,35,647,1,1,9,0,10000,38,15

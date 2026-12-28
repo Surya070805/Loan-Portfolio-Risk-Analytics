@@ -11,6 +11,7 @@ import { checkMlHealth, getCircuitBreakerStatus } from "./services/mlClient.js";
 import { requestIdMiddleware } from "./middleware/requestId.js";
 import { authContextMiddleware, issueToken, VALID_ROLES } from "./middleware/auth.js";
 import leadsRouter from "./routes/leads.js";
+import applicationsRouter from "./routes/applications.js";
 import policyRouter from "./routes/policy.js";
 import webhooksRouter from "./routes/webhooks.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
@@ -30,6 +31,7 @@ export function createApp({ enableLogging = true } = {}) {
     app.use(
       pinoHttp({
         level: config.logLevel,
+        redact: ["req.headers.authorization"],
         genReqId: (req) => req.traceId,
       })
     );
@@ -89,10 +91,12 @@ export function createApp({ enableLogging = true } = {}) {
   });
 
   app.use("/api/leads", leadsRouter);
+  app.use("/api/applications", applicationsRouter);
   app.use("/api/policy", policyRouter);
   app.use("/api/webhooks", webhooksRouter);
 
   // Interactive CRM Console UI
+  app.get("/apply", (_req, res) => res.sendFile(path.join(__dirname, "..", "public", "apply.html")));
   app.use(express.static(path.join(__dirname, "..", "public")));
 
   app.use(notFoundHandler);

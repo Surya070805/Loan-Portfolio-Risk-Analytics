@@ -17,4 +17,11 @@ export const config = {
     (process.env.NODE_ENV || "development") !== "production",
   demoMode: process.env.DEMO_MODE !== "false",
   authSecret: process.env.AUTH_SECRET || process.env.WEBHOOK_SECRET || "dev-auth-secret",
+  corsOrigins: (
+    process.env.CORS_ORIGINS ||
+    "https://loan-portfolio-risk-analytics.vercel.app,https://lendingclub-credit-intelligence.streamlit.app,http://localhost:4000,http://127.0.0.1:4000,http://localhost:8501"
+  )
+    .split(",")
+    .map((o) => o.trim().replace(/\/+$/, ""))
+    .filter(Boolean),
 };

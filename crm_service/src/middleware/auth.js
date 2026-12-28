@@ -6,7 +6,21 @@ export const VALID_ROLES = new Set([
   "risk_manager",
   "junior_analyst",
   "auditor",
+  "applicant",
+  "broker",
 ]);
+
+function readCookie(req, name) {
+  const raw = req.get("cookie") || "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
 
 function base64UrlEncode(input) {
   return Buffer.from(input).toString("base64url");
@@ -95,8 +109,12 @@ export function maskLeadPii(lead) {
  */
 export function authContextMiddleware(req, _res, next) {
   const authHeader = req.get("authorization") || "";
-  if (authHeader.toLowerCase().startsWith("bearer ")) {
-    const token = authHeader.slice(7).trim();
+  const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
+    ? authHeader.slice(7).trim()
+    : null;
+  const token = bearerToken || readCookie(req, "auth_token");
+
+  if (token) {
     const claims = verifyToken(token);
     if (claims) {
       req.user = {

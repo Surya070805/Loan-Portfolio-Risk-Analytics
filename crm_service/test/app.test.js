@@ -5,6 +5,7 @@ import { createApp } from "../src/app.js";
 import { signPayload, computeBackoffMs, deliverWithRetry } from "../src/services/webhookService.js";
 import { CircuitBreaker } from "../src/services/circuitBreaker.js";
 import { issueToken, verifyToken, maskLeadPii } from "../src/middleware/auth.js";
+import { hashPassword, verifyPassword } from "../src/utils/password.js";
 import { isPrivateOrReservedIp, validateWebhookUrl } from "../src/utils/urlGuard.js";
 
 test("HMAC-SHA256 webhook signature matches expected digest", () => {
@@ -255,6 +256,78 @@ test("RBAC blocks auditor from mutating leads/webhooks with HTTP 403", async () 
       body: JSON.stringify({ name: "Unauthorized Hook", target_url: "https://hooks.example.com/ok" }),
     });
     assert.equal(rHook.status, 403);
+  } finally {
+    server.close();
+  }
+});
+
+test("scrypt password hashing uses unique salts and verifies in constant time", async () => {
+  const h1 = await hashPassword("Str0ng!Pass123");
+  const h2 = await hashPassword("Str0ng!Pass123");
+  assert.ok(h1.startsWith("scrypt$"));
+  assert.notEqual(h1, h2, "Expected unique random salt per hash");
+  assert.equal(await verifyPassword("Str0ng!Pass123", h1), true);
+  assert.equal(await verifyPassword("WrongPassword!", h1), false);
+  assert.equal(await verifyPassword("Str0ng!Pass123", "plaintext"), false);
+  await assert.rejects(() => hashPassword("short"));
+});
+
+test("Strict CSP, HSTS, nosniff, and CORS allowlist headers are enforced", async () => {
+  const app = createApp({ enableLogging: false });
+  const server = app.listen(0);
+  try {
+    const { port } = server.address();
+    const resAllowed = await fetch(`http://127.0.0.1:${port}/api/auth/whoami`, {
+      headers: { Origin: "https://loan-portfolio-risk-analytics.vercel.app" },
+    });
+    const csp = resAllowed.headers.get("content-security-policy") || "";
+    assert.match(csp, /script-src 'self'/);
+    assert.match(csp, /object-src 'none'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.equal(resAllowed.headers.get("x-content-type-options"), "nosniff");
+    assert.ok(resAllowed.headers.get("strict-transport-security"));
+    assert.equal(
+      resAllowed.headers.get("access-control-allow-origin"),
+      "https://loan-portfolio-risk-analytics.vercel.app"
+    );
+
+    const resBlocked = await fetch(`http://127.0.0.1:${port}/api/auth/whoami`, {
+      headers: { Origin: "https://evil.example.com" },
+    });
+    assert.equal(resBlocked.headers.get("access-control-allow-origin"), null);
+  } finally {
+    server.close();
+  }
+});
+
+test("POST /api/auth/register blocks admin self-escalation and short passwords", async () => {
+  const app = createApp({ enableLogging: false });
+  const server = app.listen(0);
+  try {
+    const { port } = server.address();
+    const rAdmin = await fetch(`http://127.0.0.1:${port}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Mallory Test",
+        email: "mallory@example.com",
+        password: "Str0ng!Pass123",
+        role: "admin",
+      }),
+    });
+    assert.equal(rAdmin.status, 400);
+
+    const rShort = await fetch(`http://127.0.0.1:${port}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Bob Test",
+        email: "bob@example.com",
+        password: "123",
+        role: "applicant",
+      }),
+    });
+    assert.equal(rShort.status, 400);
   } finally {
     server.close();
   }

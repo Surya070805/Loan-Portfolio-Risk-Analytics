@@ -9,7 +9,8 @@ import { config } from "./config.js";
 import { checkDbHealth } from "./db.js";
 import { checkMlHealth, getCircuitBreakerStatus } from "./services/mlClient.js";
 import { requestIdMiddleware } from "./middleware/requestId.js";
-import { authContextMiddleware, issueToken, VALID_ROLES } from "./middleware/auth.js";
+import { authContextMiddleware } from "./middleware/auth.js";
+import authRouter from "./routes/auth.js";
 import leadsRouter from "./routes/leads.js";
 import applicationsRouter from "./routes/applications.js";
 import policyRouter from "./routes/policy.js";
@@ -21,8 +22,43 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export function createApp({ enableLogging = true } = {}) {
   const app = express();
 
-  app.use(helmet({ contentSecurityPolicy: false }));
-  app.use(cors());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", "data:"],
+          connectSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+        },
+      },
+      strictTransportSecurity: {
+        maxAge: 31536000,
+        includeSubDomains: true,
+      },
+      referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+    })
+  );
+
+  const allowedOrigins = new Set(config.corsOrigins);
+  app.use(
+    cors({
+      origin(origin, callback) {
+        // Allow same-origin / server-to-server / curl requests (no Origin header)
+        if (!origin) return callback(null, true);
+        const normalized = origin.replace(/\/+$/, "");
+        if (allowedOrigins.has(normalized)) return callback(null, true);
+        return callback(null, false);
+      },
+      credentials: true,
+    })
+  );
   app.use(express.json({ limit: "1mb" }));
   app.use(requestIdMiddleware);
   app.use(authContextMiddleware);
@@ -31,7 +67,7 @@ export function createApp({ enableLogging = true } = {}) {
     app.use(
       pinoHttp({
         level: config.logLevel,
-        redact: ["req.headers.authorization"],
+        redact: ["req.headers.authorization", "req.headers.cookie", 'res.headers["set-cookie"]'],
         genReqId: (req) => req.traceId,
       })
     );
@@ -69,27 +105,7 @@ export function createApp({ enableLogging = true } = {}) {
     });
   });
 
-  // Role inspection & demo token minting (demo endpoint disabled when DEMO_MODE=false)
-  app.get("/api/auth/whoami", (req, res) => {
-    if (!req.user) {
-      return res.status(401).json({ error: req.authError || "Authentication required", trace_id: req.traceId });
-    }
-    return res.json({ user: req.user, demo_mode: config.demoMode, trace_id: req.traceId });
-  });
-
-  app.post("/api/auth/demo-token", (req, res) => {
-    if (!config.demoMode) {
-      return res.status(403).json({ error: "Demo tokens are disabled in strict auth mode", trace_id: req.traceId });
-    }
-    const role = String(req.body?.role || "junior_analyst").toLowerCase();
-    if (!VALID_ROLES.has(role)) {
-      return res.status(400).json({ error: "Invalid role", allowed: [...VALID_ROLES] });
-    }
-    const agent = String(req.body?.agent || "Demo Analyst").slice(0, 80);
-    const token = issueToken({ sub: `demo:${role}:${agent}`, role, agent });
-    return res.json({ token, role, agent, expires_in: 3600, trace_id: req.traceId });
-  });
-
+  app.use("/api/auth", authRouter);
   app.use("/api/leads", leadsRouter);
   app.use("/api/applications", applicationsRouter);
   app.use("/api/policy", policyRouter);

@@ -6,6 +6,7 @@ import { signPayload, computeBackoffMs, deliverWithRetry } from "../src/services
 import { CircuitBreaker } from "../src/services/circuitBreaker.js";
 import { issueToken, verifyToken, maskLeadPii } from "../src/middleware/auth.js";
 import { hashPassword, verifyPassword } from "../src/utils/password.js";
+import { derivePrincipalReasons, buildAdverseActionNotice } from "../src/routes/applications.js";
 import { isPrivateOrReservedIp, validateWebhookUrl } from "../src/utils/urlGuard.js";
 
 test("HMAC-SHA256 webhook signature matches expected digest", () => {
@@ -331,4 +332,24 @@ test("POST /api/auth/register blocks admin self-escalation and short passwords",
   } finally {
     server.close();
   }
+});
+
+test("Adverse action reasons & CFPB Form C-1 notice are generated deterministically", () => {
+  const reasons = derivePrincipalReasons(
+    { fico_range_low: 590, dti: 42.5, delinq_2yrs: 2, revol_util: 88, inq_last_6mths: 4, loan_amnt: 20000, annual_inc: 40000 },
+    { lrScore: 0.42, xgbScore: 0.39 }
+  );
+  assert.ok(reasons.length >= 3 && reasons.length <= 4);
+  assert.match(reasons[0], /Credit score/);
+
+  const notice = buildAdverseActionNotice({
+    applicationId: "28825cef-9d63-49c9-be6d-c469564b2c81",
+    principalReasons: reasons,
+    ficoScore: 590,
+    noticeDate: "2026-12-29",
+  });
+  assert.match(notice, /Model Form C-1/);
+  assert.match(notice, /28825cef-9d63-49c9-be6d-c469564b2c81/);
+  assert.match(notice, /Consumer Financial Protection Bureau/);
+  assert.match(notice, /self-reported/i);
 });

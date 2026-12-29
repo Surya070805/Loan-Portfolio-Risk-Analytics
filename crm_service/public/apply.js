@@ -59,8 +59,13 @@ const personas = {
 };
 
 const statuses = {
-  APPROVED: "Approved", REJECTED: "Declined", MANUAL_REVIEW: "Awaiting manual review",
-  DECLINED_STAGE_0: "Stopped during intake", SCORING: "Scoring in progress", SCORING_UNAVAILABLE: "Scoring unavailable",
+  APPROVED: "Conditionally pre-approved",
+  PRE_APPROVED: "Conditionally pre-approved",
+  REJECTED: "Declined",
+  MANUAL_REVIEW: "Awaiting manual review",
+  DECLINED_STAGE_0: "Stopped during intake",
+  SCORING: "Scoring in progress",
+  SCORING_UNAVAILABLE: "Awaiting manual review",
 };
 const policyReasons = {
   RECENT_CREDIT_INQUIRIES: "Recent credit inquiries exceed the intake limit.",
@@ -154,21 +159,33 @@ async function api(path, body) {
   return data;
 }
 
+let lastNoticeText = "";
+let lastNoticeAppId = "";
+
 function renderStatus(result) {
   el("decision").hidden = false;
-  el("decision-status").textContent = statuses[result.status] ?? result.status;
+  const shownKey = result.display_status || result.status;
+  el("decision-status").textContent = statuses[shownKey] ?? shownKey;
   el("decision-id").textContent = result.application_id;
   el("copy-id").textContent = "Copy ID";
   el("track-id").value = result.application_id;
-  el("decision-message").textContent = policyReasons[result.policy_reason] || result.message;
+  el("decision-message").textContent = result.message || policyReasons[result.policy_reason] || "";
   const blocked = result.stage0_status === "REJECTED";
   const scoring = ["SCORING", "SCORING_UNAVAILABLE"].includes(result.status);
+  const isDeclined = result.status === "REJECTED" || result.reason_code === "STAGE0_KNOCKOUT";
+  const isPreApproved = result.status === "APPROVED" || shownKey === "PRE_APPROVED";
+  const stage2Label = blocked ? "Stopped" : scoring ? "Pending"
+    : isPreApproved ? "Pre-approved" : statuses[result.status];
+  const stage3Label = isDeclined ? "Not required" : blocked || scoring ? "Waiting" : "Pending KYC & docs";
+  const stage3Class = isDeclined ? "" : (isPreApproved || result.status === "MANUAL_REVIEW") ? "active" : "";
+
   const steps = [
-    ["Stage 0 · Intake & Policy Shield", blocked ? "Stopped" : "Passed", blocked ? "blocked" : "done"],
-    ["Stage 1 · Dual-Model PD Scoring", blocked ? "Skipped" : scoring ? statuses[result.status] : "Complete",
+    ["Stage 0 · Policy Shield", blocked ? "Stopped" : "Passed", blocked ? "blocked" : "done"],
+    ["Stage 1 · Dual-Model PD", blocked ? "Skipped" : scoring ? statuses[result.status] : "Complete",
       blocked ? "" : scoring ? "active" : "done"],
-    ["Stage 2 · Underwriting Decision", blocked || scoring ? "Pending" : statuses[result.status],
-      blocked || scoring ? "" : result.status === "MANUAL_REVIEW" ? "active" : "done"],
+    ["Stage 2 · Conditional Decision", stage2Label,
+      blocked ? "blocked" : scoring ? "" : result.status === "MANUAL_REVIEW" ? "active" : isDeclined ? "blocked" : "done"],
+    ["Stage 3 · KYC & Docs", stage3Label, stage3Class],
   ];
   el("pipeline").replaceChildren(...steps.map(([title, caption, style]) => {
     const item = document.createElement("li");
@@ -178,6 +195,25 @@ function renderStatus(result) {
     item.append(text, caption);
     return item;
   }));
+
+  const verifySteps = Array.isArray(result.verification_steps) ? result.verification_steps : [];
+  el("verification-panel").hidden = verifySteps.length === 0;
+  el("verification-list").replaceChildren(...verifySteps.map((step) => {
+    const li = document.createElement("li");
+    li.textContent = `${step.label} — ${step.status}`;
+    return li;
+  }));
+
+  const reasonList = Array.isArray(result.principal_reasons) ? result.principal_reasons : [];
+  el("adverse-panel").hidden = !(isDeclined && reasonList.length > 0);
+  el("reasons-list").replaceChildren(...reasonList.map((text) => {
+    const li = document.createElement("li");
+    li.textContent = text;
+    return li;
+  }));
+  lastNoticeText = result.adverse_action_notice || "";
+  lastNoticeAppId = result.application_id || "application";
+  el("download-notice").hidden = !lastNoticeText;
 }
 
 function showTracking(result) {
@@ -237,6 +273,18 @@ el("copy-id").addEventListener("click", async () => {
   } catch {
     el("track-id").select();
   }
+});
+el("download-notice")?.addEventListener("click", () => {
+  if (!lastNoticeText) return;
+  const blob = new Blob([lastNoticeText], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `ECOA-Form-C1-${lastNoticeAppId.slice(0, 8)}.txt`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 });
 
 function parseCsv(text) {

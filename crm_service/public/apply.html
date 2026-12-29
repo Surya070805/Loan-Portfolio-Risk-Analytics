@@ -98,6 +98,18 @@
           <code id="decision-id"></code>
           <p id="decision-message"></p>
           <ol id="pipeline" class="stepper"></ol>
+          <section id="verification-panel" class="decision-detail" hidden>
+            <h4>Next required verification steps</h4>
+            <ul id="verification-list" class="check-list"></ul>
+          </section>
+          <section id="adverse-panel" class="decision-detail adverse" hidden>
+            <div class="decision-head">
+              <h4>Principal reasons (CFPB Reg B / ECOA)</h4>
+              <button id="download-notice" type="button">Download Form C-1</button>
+            </div>
+            <ul id="reasons-list" class="reason-list"></ul>
+            <p class="notice-footnote">Prototype notice generated from self-reported inputs. Production lending requires verified bureau &amp; KYC data.</p>
+          </section>
         </article>
       </section>
     </div>

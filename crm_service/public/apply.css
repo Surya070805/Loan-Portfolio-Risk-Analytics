@@ -68,11 +68,19 @@ td button, #copy-id { background: #fff; border: 1px solid var(--line); border-ra
 .decision { background: #f3f8f3; border: 1px solid #d1dfd2; border-radius: 12px; padding: 20px; margin-top: 24px }
 .decision-head { display: flex; align-items: center; justify-content: space-between; gap: 10px }
 code { word-break: break-all }
-.stepper { list-style: none; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; padding: 0; margin: 18px 0 0 }
+.stepper { list-style: none; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; padding: 0; margin: 18px 0 0 }
 .stepper > li { padding: 10px 8px; border-top: 3px solid #bbc8bd; color: var(--muted); font-size: .84rem }
 .stepper > .done, .stepper > .active { border-color: var(--green); color: var(--green) }
 .stepper > .blocked { border-color: #a33a2f; color: #8e3027 }
 .stepper span { display: block; font-weight: 650 }
+.decision-detail { margin-top: 18px; padding: 14px 16px; border-radius: 10px; border: 1px solid #d1dfd2; background: #fff }
+.decision-detail h4 { margin: 0 0 8px; font-size: .95rem; letter-spacing: -.01em }
+.decision-detail.adverse { border-color: #e4c4bf; background: #fdf6f5 }
+.decision-detail.adverse h4 { color: #8e3027 }
+.check-list, .reason-list { margin: 0; padding-left: 18px; font-size: .88rem; color: var(--ink) }
+.check-list li, .reason-list li { margin: 5px 0 }
+.notice-footnote { margin: 10px 0 0; font-size: .78rem; color: var(--muted) }
+#download-notice { background: #fff; border: 1px solid #d4b0aa; border-radius: 7px; padding: 6px 10px; color: #8e3027; font-size: .84rem; font-weight: 650 }
 p[role="alert"] { color: #923027; font-weight: 650 }
 footer { display: flex; justify-content: space-between; gap: 12px; max-width: 1120px; margin: auto; padding: 0 24px 28px; color: var(--muted); font-size: .8rem }
 @media (max-width: 720px) {

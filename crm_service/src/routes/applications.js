@@ -64,10 +64,97 @@ const reasons = {
   STAGE0_KNOCKOUT: "The application did not meet an initial eligibility requirement.",
   SCORING: "Your application is being evaluated.",
   SCORING_UNAVAILABLE: "Scoring is temporarily unavailable. Your application was saved for tracking.",
-  MANUAL_REVIEW: "An underwriter will review your application.",
-  APPROVED: "Your application was approved.",
-  REJECTED: "Your application was declined.",
+  MANUAL_REVIEW: "An underwriter will review your application and verify supporting documents.",
+  APPROVED: "Conditionally pre-approved based on self-reported details. Final approval requires KYC, credit bureau verification, and income/document checks.",
+  REJECTED: "Your application was declined based on the principal reasons listed below (Model Form C-1 notice available).",
 };
+
+const POLICY_REASON_TEXT = {
+  RECENT_CREDIT_INQUIRIES: "Too many recent credit inquiries in the past 6 months",
+  DEBT_TO_INCOME_LIMIT: "Debt-to-income ratio exceeds maximum underwriting limit",
+  REQUESTED_AMOUNT_TO_INCOME_LIMIT: "Requested loan amount is too high relative to annual income",
+  CREDIT_SCORE_MINIMUM: "Credit score is below minimum eligibility threshold",
+  PUBLIC_RECORDS_LIMIT: "Number of derogatory public records exceeds policy limit",
+};
+
+const VERIFICATION_STEPS = [
+  { key: "kyc", label: "Identity & KYC verification (Government ID, OTP, AML watchlist)", status: "Pending" },
+  { key: "bureau", label: "Soft/hard credit bureau pull to verify self-reported FICO & debt", status: "Pending" },
+  { key: "income", label: "Income & bank statement verification (payslips / Account Aggregator)", status: "Pending" },
+  { key: "signoff", label: "Final underwriter sign-off, APR pricing & loan agreement e-sign", status: "Pending" },
+];
+
+export function derivePrincipalReasons(features = {}, { stage0Reason = null, lrScore = null, xgbScore = null } = {}) {
+  const list = [];
+  if (stage0Reason && POLICY_REASON_TEXT[stage0Reason]) {
+    list.push(POLICY_REASON_TEXT[stage0Reason]);
+  }
+  const fico = Number(features.fico_range_low);
+  const dti = Number(features.dti);
+  const delinq = Number(features.delinq_2yrs);
+  const inq = Number(features.inq_last_6mths);
+  const util = Number(features.revol_util);
+  const pubRec = Number(features.pub_rec);
+  const loanAmnt = Number(features.loan_amnt);
+  const annualInc = Number(features.annual_inc);
+
+  if (Number.isFinite(fico) && fico < 660) {
+    list.push(`Credit score (${Math.round(fico)}) is below preferred underwriting tier`);
+  }
+  if (Number.isFinite(dti) && dti > 30) {
+    list.push(`Debt-to-income ratio (${dti.toFixed(1)}%) is elevated`);
+  }
+  if (Number.isFinite(delinq) && delinq > 0) {
+    list.push(`Recent delinquencies on file (${delinq} in the past 24 months)`);
+  }
+  if (Number.isFinite(util) && util > 60) {
+    list.push(`Revolving credit utilization (${util.toFixed(0)}%) is elevated`);
+  }
+  if (Number.isFinite(inq) && inq >= 3) {
+    list.push(`Elevated number of recent credit inquiries (${inq} in past 6 months)`);
+  }
+  if (Number.isFinite(pubRec) && pubRec > 0) {
+    list.push(`Derogatory public record(s) present (${pubRec})`);
+  }
+  if (Number.isFinite(loanAmnt) && Number.isFinite(annualInc) && annualInc > 0 && loanAmnt > annualInc * 0.35) {
+    list.push(`Requested loan amount is high relative to stated annual income (${Math.round((loanAmnt / annualInc) * 100)}%)`);
+  }
+
+  const deduped = [...new Set(list)];
+  if (!deduped.length) {
+    const scoreHint = Number.isFinite(lrScore) || Number.isFinite(xgbScore)
+      ? ` (LR ${(Number(lrScore ?? 0) * 100).toFixed(1)}%, XGB ${(Number(xgbScore ?? 0) * 100).toFixed(1)}%)`
+      : "";
+    deduped.push(`Combined credit risk profile did not meet approval threshold${scoreHint}`);
+  }
+  return deduped.slice(0, 4);
+}
+
+export function buildAdverseActionNotice({ applicationId, principalReasons, ficoScore, noticeDate = new Date().toISOString().slice(0, 10) }) {
+  const lines = principalReasons.map((r, i) => `${i + 1}. ${r}`).join("\n");
+  const scoreLine = Number.isFinite(Number(ficoScore))
+    ? `Self-Reported Credit Score Used in Pre-Screen: ${Math.round(Number(ficoScore))} (pending bureau verification)`
+    : "Credit Score Disclosure: See credit bureau report for verified score";
+  return [
+    "STATEMENT OF CREDIT DENIAL (Model Form C-1 - Regulation B, 12 C.F.R. Part 1002)",
+    `Date: ${noticeDate}`,
+    `Application ID: ${applicationId}`,
+    "",
+    "Thank you for your loan application. After careful review of the information submitted,",
+    "we are unable to approve your request at this time.",
+    "",
+    "Principal Reason(s) for This Decision:",
+    lines,
+    "",
+    scoreLine,
+    "Note: This prototype decision is based on self-reported application values.",
+    "In production lending, a verified credit bureau report (TransUnion / Experian / Equifax",
+    "or CIBIL) and KYC/income verification are completed before any binding credit decision.",
+    "",
+    "Federal Compliance Agency:",
+    "Consumer Financial Protection Bureau, 1700 G Street NW, Washington, DC 20552",
+  ].join("\n");
+}
 
 function policyReason(features) {
   if (features.inq_last_6mths >= 5) return "RECENT_CREDIT_INQUIRIES";
@@ -139,13 +226,42 @@ function customerStatus(row) {
   const code = status === "DECLINED_STAGE_0"
     ? (row.stage0_reason === "STAGE0_BLOCKED_VELOCITY" ? row.stage0_reason : "STAGE0_KNOCKOUT")
     : status;
+  const isDeclined = status === "REJECTED" || code === "STAGE0_KNOCKOUT";
+  const isPreApproved = status === "APPROVED";
+  const storedReasons = Array.isArray(row.principal_reasons) ? row.principal_reasons : [];
+  const principalReasons = isDeclined
+    ? (storedReasons.length
+      ? storedReasons
+      : derivePrincipalReasons(row.features || {}, {
+          stage0Reason: row.stage0_reason,
+          lrScore: row.lr_score,
+          xgbScore: row.xgb_score,
+        }))
+    : [];
+  const adverseActionNotice = isDeclined
+    ? (row.adverse_action_notice ||
+      buildAdverseActionNotice({
+        applicationId: row.id,
+        principalReasons,
+        ficoScore: row.features?.fico_range_low,
+      }))
+    : null;
+
   return {
     application_id: row.id,
     status,
+    display_status: isPreApproved ? "PRE_APPROVED" : status,
     stage0_status: row.stage0_status,
     reason_code: code,
     ...(code === "STAGE0_KNOCKOUT" && { policy_reason: row.stage0_reason }),
     message: reasons[code],
+    kyc_status: row.kyc_status || (isPreApproved ? "PENDING" : isDeclined ? "NOT_REQUIRED" : "PENDING"),
+    docs_status: row.docs_status || (isPreApproved ? "PENDING" : isDeclined ? "NOT_REQUIRED" : "PENDING"),
+    verification_steps: isPreApproved || status === "MANUAL_REVIEW" ? VERIFICATION_STEPS : [],
+    ...(isDeclined && {
+      principal_reasons: principalReasons,
+      adverse_action_notice: adverseActionNotice,
+    }),
     updated_at: row.updated_at,
   };
 }
@@ -183,6 +299,25 @@ router.post("/submit", validateBody(submitSchema), async (req, res, next) => {
     const input = req.validatedBody;
     const row = await screen(input, req);
     if (row.stage0_status === "REJECTED") {
+      if (row.stage0_reason !== "STAGE0_BLOCKED_VELOCITY") {
+        const principalReasons = derivePrincipalReasons(input.features, { stage0Reason: row.stage0_reason });
+        const notice = buildAdverseActionNotice({
+          applicationId: row.id,
+          principalReasons,
+          ficoScore: input.features.fico_range_low,
+        });
+        row.principal_reasons = principalReasons;
+        row.adverse_action_notice = notice;
+        row.kyc_status = "NOT_REQUIRED";
+        row.docs_status = "NOT_REQUIRED";
+        await pool.query(
+          `UPDATE intake_applications
+           SET kyc_status = 'NOT_REQUIRED', docs_status = 'NOT_REQUIRED',
+               principal_reasons = $2::jsonb, adverse_action_notice = $3
+           WHERE id = $1`,
+          [row.id, JSON.stringify(principalReasons), notice]
+        ).catch((e) => { if (e?.code !== "42703") throw e; });
+      }
       return res.status(row.stage0_reason === "STAGE0_BLOCKED_VELOCITY" ? 429 : 422).json(customerStatus(row));
     }
 
@@ -198,11 +333,56 @@ router.post("/submit", validateBody(submitSchema), async (req, res, next) => {
     const status = scores ? statusByRoute[scores.routing_decision] : "MANUAL_REVIEW";
     const swapType = scores ? scores.swap_type : "SCORER_UNAVAILABLE_FALLBACK";
     const routingDecision = scores ? scores.routing_decision : "MANUAL_REVIEW";
-    const { rows: [updated] } = await pool.query(`
-      UPDATE intake_applications SET final_status = $2, lr_score = $3, xgb_score = $4, swap_type = $5,
-        routing_decision = $6, updated_at = clock_timestamp() WHERE id = $1
-      RETURNING id, stage0_status, stage0_reason, final_status, updated_at, reviewed_at`,
-    [row.id, status, scores?.lr_score ?? null, scores?.xgb_score ?? null, swapType, routingDecision]);
+    const kycStatus = status === "REJECTED" ? "NOT_REQUIRED" : "PENDING";
+    const docsStatus = status === "REJECTED" ? "NOT_REQUIRED" : "PENDING";
+    const principalReasons = status === "REJECTED"
+      ? derivePrincipalReasons(input.features, {
+          lrScore: scores?.lr_score,
+          xgbScore: scores?.xgb_score,
+        })
+      : [];
+    const notice = status === "REJECTED"
+      ? buildAdverseActionNotice({
+          applicationId: row.id,
+          principalReasons,
+          ficoScore: input.features.fico_range_low,
+        })
+      : null;
+
+    let updated;
+    try {
+      const resUpdate = await pool.query(`
+        UPDATE intake_applications
+        SET final_status = $2, lr_score = $3, xgb_score = $4, swap_type = $5,
+            routing_decision = $6, kyc_status = $7, docs_status = $8,
+            principal_reasons = $9::jsonb, adverse_action_notice = $10,
+            updated_at = clock_timestamp()
+        WHERE id = $1
+        RETURNING id, stage0_status, stage0_reason, final_status, features, lr_score, xgb_score,
+                  kyc_status, docs_status, principal_reasons, adverse_action_notice,
+                  updated_at, reviewed_at`,
+      [row.id, status, scores?.lr_score ?? null, scores?.xgb_score ?? null, swapType, routingDecision,
+        kycStatus, docsStatus, JSON.stringify(principalReasons), notice]);
+      updated = resUpdate.rows[0];
+    } catch (err) {
+      if (err?.code !== "42703") throw err;
+      // Backward-compatible fallback if migration 006 hasn't been applied yet
+      const resUpdate = await pool.query(`
+        UPDATE intake_applications SET final_status = $2, lr_score = $3, xgb_score = $4, swap_type = $5,
+          routing_decision = $6, updated_at = clock_timestamp() WHERE id = $1
+        RETURNING id, stage0_status, stage0_reason, final_status, updated_at, reviewed_at`,
+      [row.id, status, scores?.lr_score ?? null, scores?.xgb_score ?? null, swapType, routingDecision]);
+      updated = {
+        ...resUpdate.rows[0],
+        features: input.features,
+        lr_score: scores?.lr_score ?? null,
+        xgb_score: scores?.xgb_score ?? null,
+        kyc_status: kycStatus,
+        docs_status: docsStatus,
+        principal_reasons: principalReasons,
+        adverse_action_notice: notice,
+      };
+    }
     return res.status(201).json(customerStatus(updated));
   } catch (err) {
     return next(err);
@@ -253,9 +433,22 @@ router.post("/:id/review", requireReviewerLogin, reviewer, validateBody(resoluti
 
 router.get("/:id", async (req, res, next) => {
   try {
-    const { rows: [row] } = await pool.query(`
-      SELECT id, stage0_status, stage0_reason, final_status, updated_at, reviewed_at
-      FROM intake_applications WHERE id = $1`, [req.params.id]);
+    let row;
+    try {
+      const resLookup = await pool.query(`
+        SELECT id, stage0_status, stage0_reason, final_status, features, lr_score, xgb_score,
+               kyc_status, docs_status, principal_reasons, adverse_action_notice,
+               updated_at, reviewed_at
+        FROM intake_applications WHERE id = $1`, [req.params.id]);
+      row = resLookup.rows[0];
+    } catch (err) {
+      if (err?.code !== "42703") throw err;
+      const resLookup = await pool.query(`
+        SELECT id, stage0_status, stage0_reason, final_status, features, lr_score, xgb_score,
+               updated_at, reviewed_at
+        FROM intake_applications WHERE id = $1`, [req.params.id]);
+      row = resLookup.rows[0];
+    }
     if (!row) return res.status(404).json({ error: "Application not found." });
     return res.json(customerStatus(row));
   } catch (err) {

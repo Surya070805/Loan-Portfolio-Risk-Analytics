@@ -133,9 +133,9 @@ async function screen(input, req) {
 
 function customerStatus(row) {
   let status = row.final_status;
-  // A request terminated by the host can leave a pending row. A later lookup
-  // shows a safe unavailable state while retaining its application ID.
-  if (status === "SCORING" && Date.now() - row.updated_at.getTime() > 70_000) status = "SCORING_UNAVAILABLE";
+  // A request terminated by the host can leave a pending row. Route it to
+  // MANUAL_REVIEW so the applicant workflow never stalls indefinitely.
+  if (status === "SCORING" && Date.now() - row.updated_at.getTime() > 70_000) status = "MANUAL_REVIEW";
   const code = status === "DECLINED_STAGE_0"
     ? (row.stage0_reason === "STAGE0_BLOCKED_VELOCITY" ? row.stage0_reason : "STAGE0_KNOCKOUT")
     : status;
@@ -189,16 +189,21 @@ router.post("/submit", validateBody(submitSchema), async (req, res, next) => {
     let scores;
     try {
       scores = await score(input, req.traceId);
-    } catch {
-      req.log?.warn({ application_id: row.id }, "Stage 0 scorer unavailable");
+    } catch (err) {
+      req.log?.warn(
+        { application_id: row.id, err: err?.message },
+        "Stage 1 scorer unavailable — routing application to manual review"
+      );
     }
-    const status = scores ? statusByRoute[scores.routing_decision] : "SCORING_UNAVAILABLE";
+    const status = scores ? statusByRoute[scores.routing_decision] : "MANUAL_REVIEW";
+    const swapType = scores ? scores.swap_type : "SCORER_UNAVAILABLE_FALLBACK";
+    const routingDecision = scores ? scores.routing_decision : "MANUAL_REVIEW";
     const { rows: [updated] } = await pool.query(`
       UPDATE intake_applications SET final_status = $2, lr_score = $3, xgb_score = $4, swap_type = $5,
         routing_decision = $6, updated_at = clock_timestamp() WHERE id = $1
       RETURNING id, stage0_status, stage0_reason, final_status, updated_at, reviewed_at`,
-    [row.id, status, scores?.lr_score, scores?.xgb_score, scores?.swap_type, scores?.routing_decision]);
-    return res.status(scores ? 201 : 503).json(customerStatus(updated));
+    [row.id, status, scores?.lr_score ?? null, scores?.xgb_score ?? null, swapType, routingDecision]);
+    return res.status(201).json(customerStatus(updated));
   } catch (err) {
     return next(err);
   }
